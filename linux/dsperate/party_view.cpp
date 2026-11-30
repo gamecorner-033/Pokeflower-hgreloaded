@@ -127,7 +127,7 @@ const struct pd_game* ds_pd_game(DsGame game) {
     "Steel", "Fairy", "Fire", "Water", "Grass", "Electric", "Psychic", "Ice",
     "Dragon", "Dark",
   };
-  static std::vector<pd_type_pair> chart;
+  static std::vector<struct pd_type_pair> chart;
   const auto& src = ds_hgreloaded_type_chart();
   if (chart.size() != src.size()) {
     chart.clear();
@@ -136,14 +136,14 @@ const struct pd_game* ds_pd_game(DsGame game) {
   } else {
     for (size_t i = 0; i < src.size(); ++i) chart[i] = {src[i].atk, src[i].def, src[i].pct};
   }
-  static pd_text text{};
+  static struct pd_text text{};
   text.typeNames = typeNames;
   text.typeNamesCount = 18;
   text.typeChart = chart.empty() ? nullptr : chart.data();
   text.typeChartCount = int(chart.size());
-  static pd_config cfg{};
+  static struct pd_config cfg{};
   cfg.text = &text;
-  static pd_game hg{};
+  static struct pd_game hg{};
   hg.title = "Pokémon HeartGold Reloaded";
   hg.cfg = &cfg;
   return &hg;

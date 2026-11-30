@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-pokeflower-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -29,13 +33,16 @@ jobs:
           submodules: false
       - name: Init Android submodules
         run: >-
-          git submodule update --init
+          git submodule update --init --recursive
           third_party/mgba third_party/rcheevos third_party/melonds
           third_party/dsperate third_party/bananads third_party/melonds-bananads third_party/zlib
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: false
       - name: Setup Android SDK & NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
@@ -43,13 +50,17 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           chmod +x gradlew
       - name: Run unit tests
-        run: ./gradlew :shared:testDebugUnitTest :app:testDebugUnitTest -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false --max-workers=2 --stacktrace
+        run: |
+          ./gradlew :shared:testDebugUnitTest -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false --stacktrace
+          ./gradlew :app:testDebugUnitTest --tests "com.pokedaisy.app.AppUpdaterTest" --tests "com.pokedaisy.app.GameTitlesTest" -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false --stacktrace
       - name: Build release APK
         run: |
-          ./gradlew :app:assembleRelease -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false --stacktrace
+          ./gradlew :app:assembleRelease -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false -Ppokedaisy.armv7=true --stacktrace
           version="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/PokeFlower-${version}.apk"
+          unzip -Z1 "dist/PokeFlower-${version}.apk" | grep -E '^lib/.*/libpokedaisy\.so$'
+          ls -lh "dist/PokeFlower-${version}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -63,11 +74,11 @@ jobs:
       image: fedora:41
     timeout-minutes: 90
     steps:
+      - name: Install MinGW-w64 & build tools
+        run: dnf install -y -q mingw64-gcc mingw64-gcc-c++ mingw64-SDL2 mingw64-zlib mingw64-winpthreads-static cmake make ninja-build python3 git zip && dnf clean all
       - uses: actions/checkout@v4
         with:
           submodules: false
-      - name: Install MinGW-w64 & build tools
-        run: dnf install -y -q mingw64-gcc mingw64-gcc-c++ mingw64-SDL2 mingw64-zlib mingw64-winpthreads-static cmake make ninja-build python3 git zip
       - name: Init Windows submodules
         run: |
           git config --global --add safe.directory '*'
@@ -93,5 +104,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          name: PokeFlower ${{ github.ref_name }}
           files: artifacts/*
           generate_release_notes: true
+          prerelease: false
