@@ -434,7 +434,9 @@ struct PkNdsTouchRules {
     PkNdsTouchApp touchOnly[4];
     int offMenuInputState;    // FieldSystem.menuInputState: 0 buttons, 1 touch (the last input on a menu screen)
     PkNdsTouchApp topOnly[2]; // menu screens all on the top screen (their touch screen only a picture): no touch screen
-    int offFieldTouch;        // FieldSystem's touch screen task (a SysTask, 0 = none): see fieldScriptMenu
+    int offFieldTouch;        // FieldSystem's touch screen task (a SysTask, 0 = none): see fieldScriptTouch
+    uint32_t mainProcPtr;     // static pointer to sMain.currentProc (OverlayManager*) for pre-overworld intro screens
+    uint32_t introOverlay;    // overlay ID of New Game intro (Prof. Oak's intro: 53)
 };
 
 // HeartGold / SoulSilver's touch-screen-only pages (headless, the player's saves): the party list (its summary is an app of
@@ -455,7 +457,7 @@ static const PkNdsTouchRules TOUCH_RULES[] = {
         { 0x021E5901, 0, OPTIONS_OVERLAY_HGSS },                // the options
         { 0x021E5AA1, (1u << 0) | (1u << 2) | (1u << 5) | (1u << 6) },   // the Pokédex (HeartGold)
         { 0x021E5A9D, (1u << 0) | (1u << 2) | (1u << 5) | (1u << 6) },   // the Pokédex (SoulSilver)
-    }, 0x10C, {}, 0xD8 },
+    }, 0x10C, {}, 0xD8, 0x0211186C, 53 },
     // German HeartGold / SoulSilver: the US apps, their overlays 0x20 lower (scripts/port_nds_fns.py, checked headless).
     { &HEARTGOLD_DE, 0x0203BEF1, 0x19C, 0x4D0, {
         { 0x02078E31, 0 },                                      // the party
@@ -497,23 +499,45 @@ static int pageIn(const PkNdsTouchApp* apps, int n, uint32_t (*read32)(uint32_t)
     return 0;
 }
 
-// HeartGold / SoulSilver: a script's menu on the touch screen (the PC's DEPOSIT / WITHDRAW / MOVE, a move tutor's list:
-// scrcmd's MenuExec). The field's touch screen is a SysTask at FieldSystem +0xD8 (ov01_021F6B00: its data's first byte
-// the mode, 3 while a script holds the touch screen); its data +4 is the script's own SysTask, whose data's first word is
-// its state: 1 a text box, 7 MenuExec's menu being set up, 8 it waiting for a pick (headless: the PC job on the player's
-// save, 0 on the field, 1 / 8 / 1 at its text, its menu and the boxes). Struct offsets, not addresses: the same in
-// every language. A SysTask's data is at +0x10 (sys_task.h).
-static int fieldScriptMenu(const PkNdsTouchRules* t, uint32_t (*read32)(uint32_t), uint32_t fs)
+// HeartGold / SoulSilver: overworld field-task UI on the touch screen (FieldSystem +0xD8, ov01_021F69C0).
+// Its SysTask data holds { u8 mode, u8 phase, u8 nextMode, u8 pad; SysTask* sub; ... }:
+//   phase 1 = active steady state (2..5 are tearing down the previous mode; 6..7 are loading/fading in).
+//   mode 0 = normal field X-menu (handled by Task_StartMenu)
+//   mode 1 (ov30) = Save screen (when opened outside Task_StartMenu)
+//   mode 2 (ov31) = PokéMart buy menu (runs as a field task, not a child app)
+//   mode 3 (ov27) = Script subscreen: sub->data's first word is its state (0x0225D4D4 table):
+//                   0 init, 1 idle, 2 exit, 3/4/5 field YES/NO (setup / input / confirm anim),
+//                   6 YES/NO cleanup, 7/8/9 MenuExec multi-choice (setup / input / confirm anim),
+//                   10 MenuExec writeback, 11 YES/NO forced cancel.
+//   mode 4 (ov28) = Union Room / field touch prompt (TALK / CHECK / CONFIRM)
+//   mode 5 (ov29) = Script touch prompt (NEXT / BACK / CONFIRM / QUIT)
+//   mode 6 (ov32) = Safari / page-choice touch prompt
+//   mode 7 (ov33) = Scrolling touchscreen list menu
+//   mode 8 (ov34) = Dowsing Machine (stays on while walking freely, so not auto-shown)
+// Returns PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH so ONE SCREEN shows both screens side by side
+// (the top screen holds the NPC's question / item info while the bottom screen holds YES/NO or the list).
+static int fieldScriptTouch(const PkNdsTouchRules* t, uint32_t (*read32)(uint32_t), uint32_t fs)
 {
     if (!t->offFieldTouch) return 0;
     uint32_t task = read32(fs + t->offFieldTouch);
     uint32_t data = inMainRam(task) ? read32(task + 0x10) : 0;
-    if (!inMainRam(data) || (read32(data) & 0xFF) != 3) return 0;
-    uint32_t sub = read32(data + 4);
-    uint32_t subData = inMainRam(sub) ? read32(sub + 0x10) : 0;
-    if (!inMainRam(subData)) return 0;
-    uint32_t state = read32(subData);
-    return state == 7 || state == 8;
+    if (!inMainRam(data)) return 0;
+    uint32_t hdr = read32(data);
+    uint32_t mode = hdr & 0xFF;
+    uint32_t phase = (hdr >> 8) & 0xFF;
+    if (phase != 1) return 0;
+    if (mode == 3) {
+        uint32_t sub = read32(data + 4);
+        uint32_t subData = inMainRam(sub) ? read32(sub + 0x10) : 0;
+        if (!inMainRam(subData)) return 0;
+        uint32_t state = read32(subData);
+        if (state == 3 || state == 4 || state == 5 || state == 7 || state == 8 || state == 9)
+            return PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH;
+        return 0;
+    }
+    if (mode == 1 || mode == 2 || mode == 4 || mode == 5 || mode == 6 || mode == 7)
+        return PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH;
+    return 0;
 }
 
 // [child]'s app is on a page all on the touch screen.
@@ -1324,14 +1348,21 @@ int pk_nds_field_state(const PkNdsFieldGame* g, uint32_t (*read32)(uint32_t), vo
     if (!g) return 0;
     if (g->gen == 5) return gen5FieldState(g, read32, write32, wildOff);
     int bits = PK_NDS_FIELD_KNOWN;
+    const PkNdsTouchRules* touch = touchRules(g);
     uint32_t fs = read32(g->fieldSystemPtr);
-    if (!inMainRam(fs)) return bits;   // title screen, the intro: no overworld at all
+    if (!inMainRam(fs)) {
+        if (touch && touch->mainProcPtr && touch->introOverlay) {
+            uint32_t proc = read32(touch->mainProcPtr);
+            if (inMainRam(proc) && read32(proc + 0xC) == touch->introOverlay)
+                bits |= PK_NDS_FIELD_MENU | PK_NDS_FIELD_LOCKED | PK_NDS_FIELD_TOUCH;
+        }
+        return bits;   // title screen, the intro: no overworld at all
+    }
     uint32_t pm = read32(fs + g->offProcessManager);
     if (!inMainRam(pm)) return bits;
     uint32_t parent = read32(pm), child = read32(pm + 4), pause = read32(pm + 8);
     uint32_t task = read32(fs + g->offTask);
     int running = read32(fs + g->offRunningFieldMap) != 0;
-    const PkNdsTouchRules* touch = touchRules(g);
     if (inMainRam(child)) {
         // The battle's child process starts from gBattleApplicationTemplate (its template is copied in whole).
         int battle = read32(child) == read32(g->battleTemplate);
@@ -1351,9 +1382,8 @@ int pk_nds_field_state(const PkNdsFieldGame* g, uint32_t (*read32)(uint32_t), vo
     }
     // The X menu (HeartGold / SoulSilver: on the touch screen): its field task.
     if (touch && touch->startMenuTask && inMainRam(task) && read32(task + 4) == touch->startMenuTask) bits |= PK_NDS_FIELD_TOUCH;
-    // A script's menu on the touch screen (the PC's, a move tutor's): it floats in like the X menu (a player's report:
-    // PC anywhere's DEPOSIT / WITHDRAW never came up on one screen).
-    else if (touch && task && running && fieldScriptMenu(touch, read32, fs)) bits |= PK_NDS_FIELD_TOUCH;
+    // Overworld field-task subscreens on the touch screen (Yes/No prompts, MenuExec lists, PokéMart, script prompts).
+    else if (touch && task && running) bits |= fieldScriptTouch(touch, read32, fs);
     // WILD ENCOUNTERS: the current map's rates, held at 0 while it's off.
     uint32_t data = read32(fs + g->offMapHeaderData);
     uint32_t loc = read32(fs + g->offLocation);
