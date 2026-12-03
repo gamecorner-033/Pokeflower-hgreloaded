@@ -93,8 +93,50 @@ jobs:
           path: windows-out/PokeFlower-*-windows-x86_64.zip
           if-no-files-found: error
 
+  ios-ipa:
+    runs-on: macos-15
+    needs: checks
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Init iOS submodules
+        run: >-
+          git submodule update --init --recursive
+          third_party/mgba third_party/rcheevos third_party/melonds third_party/zlib
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: false
+      - name: Setup Android SDK & iOS dependencies
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew scripts/ci/xcodegen.sh scripts/ci/ios_release.sh shared/native/fetch_angle_ios.sh
+          shared/native/fetch_angle_ios.sh
+          XCODEGEN="$(scripts/ci/xcodegen.sh)"
+          (cd iosApp && "$XCODEGEN")
+      - name: Build unsigned iOS IPA
+        run: |
+          version="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
+          build_num="$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' app/build.gradle.kts)"
+          ios_ver="${version%%-*}"
+          scripts/ci/ios_release.sh "$ios_ver" "$build_num" dist-ios "PokeFlower-${version}.ipa" "v${version}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: |
+            dist-ios/PokeFlower-*.ipa
+            dist-ios/source.json
+          if-no-files-found: error
+
   release:
-    needs: [checks, android-apk, windows-zip]
+    needs: [checks, android-apk, windows-zip, ios-ipa]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:

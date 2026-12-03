@@ -40,15 +40,15 @@ def main():
             checksum.update(chunk)
 
     source = {
-        "name": "PokeDaisy Builds",
-        "identifier": "com.pokedaisy.altstore",
+        "name": "PokeFlower Builds",
+        "identifier": "com.pokeflower.hgreloaded.altstore",
         "sourceURL": f"https://github.com/{repository}/releases/latest/download/source.json",
         "iconURL": icon_url,
         "apps": [{
             "name": info["CFBundleDisplayName"],
             "bundleIdentifier": info["CFBundleIdentifier"],
-            "developerName": "PokeDaisy contributors",
-            "localizedDescription": "PokeDaisy for iPhone and iPad, from the latest stable GitHub release.",
+            "developerName": "PokeFlower contributors",
+            "localizedDescription": "PokeFlower for iPhone and iPad, from the latest stable GitHub release.",
             "iconURL": icon_url,
             "category": "games",
             "appPermissions": {"entitlements": [], "privacy": privacy},

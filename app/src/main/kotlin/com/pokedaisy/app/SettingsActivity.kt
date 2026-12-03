@@ -89,7 +89,6 @@ import com.pokedaisy.app.companion.ui.AppBackdrop
 import com.pokedaisy.app.companion.ui.AspectPicker
 import com.pokedaisy.app.companion.ui.aspectLabel
 import com.pokedaisy.app.companion.ui.portraitPlaceLabel
-import com.pokedaisy.app.companion.ui.CoffeeCup
 import com.pokedaisy.app.companion.ui.DiscordMark
 import com.pokedaisy.app.companion.Discord
 import com.pokedaisy.app.companion.ui.GbaText
@@ -2824,7 +2823,6 @@ class SettingsActivity : ComponentActivity() {
         /** What IMPORT FILE says once it's done (null: the file couldn't be read). */
         fun cheatImportNotice(r: CheatStore.Import?): Pair<String, String> =
             com.pokedaisy.app.companion.ui.cheatImportNotice(r)
-        const val COFFEE_URL = com.pokedaisy.app.companion.ui.AppLinks.COFFEE_URL
 
         fun rateLabel(v: Float) = if (v <= 0f) tk("INFINITE") else if (v % 1f == 0f) "${v.toInt()}×" else "$v×"
 

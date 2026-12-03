@@ -10,16 +10,10 @@ object SupportAsk {
     const val FIRST_ASK = 5 * HOUR
     const val REMIND_AFTER = 5 * HOUR
 
-    /** Where each tile goes: the same pages as the website's footer (website/src/lib/links.js); the names are the sites' own, not translated. */
-    enum class Site(val label: String, val url: String, /** A tight tile's name (the RG DS). */ val shortLabel: String = label) {
-        COFFEE("BUY ME A COFFEE", "https://buymeacoffee.com/lidor30g", "COFFEE"),
-        PATREON("PATREON", "https://www.patreon.com/cw/pokedaisy"),
-        KOFI("KO-FI", "https://ko-fi.com/pokedaisy"),
-    }
+    enum class Site(val label: String, val url: String, val shortLabel: String = label)
 
-    /** Whether the window is due: [played] has reached [askAt] (Prefs: [FIRST_ASK] until a REMIND ME LATER moves it), never once [done]. */
-    fun due(played: Long, askAt: Long, done: Boolean): Boolean = !done && played >= askAt
+    /** Disabled in PokeFlower (no donation/tip prompts). */
+    fun due(played: Long, askAt: Long, done: Boolean): Boolean = false
 
-    /** REMIND ME LATER's next time: [REMIND_AFTER] more of play from now. */
     fun remindAt(played: Long): Long = played + REMIND_AFTER
 }

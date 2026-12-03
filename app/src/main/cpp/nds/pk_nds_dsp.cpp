@@ -92,6 +92,19 @@ struct Ds {
 };
 
 Ds* d = nullptr;
+
+// Secondary ARM7-only DSperate instance for STEADY FF music (same technique as melonDS's pk_nds_music.cpp):
+// copies live state, halts ARM9 permanently, skips GPU drawing, drains ARM7->ARM9 IPC FIFO and clears the
+// shared ARM7 sound flag at 0x027FFF96 so the ARM7 sequencer plays on smoothly at 1x while the game runs fast.
+struct Music {
+    std::unique_ptr<ds::NDS> nds;
+    bool playing = false;
+    std::vector<s16> in;
+    double pos = 0;
+    float gain = 1.f, gainStep = 0.f;
+};
+Music music;
+
 // The stylus, from any thread: bit 31 = down, x in bits 8-15, y in bits 0-7 (as pk_nds.cpp).
 std::atomic<u32> touch {0};
 
@@ -169,32 +182,37 @@ bool writeSaveFile()
     return ok;
 }
 
+// Resamples SPU stereo frames linearly from spu.output_rate_hz() to [rate] into [dst] (up to [cap] stereo frames).
+template <typename Spu>
+int resampleSpu(Spu& spu, std::vector<s16>& in, double& pos, double rate, s16* dst, int cap)
+{
+    s16 chunk[2048];
+    size_t n;
+    while ((n = spu.take(chunk, 1024)) > 0) in.insert(in.end(), chunk, chunk + n * 2);
+    const size_t have = in.size() / 2;
+    const double step = spu.output_rate_hz() / rate;
+    int out = 0;
+    while (out < cap && pos + 1 < (double) have) {
+        size_t i = (size_t) pos;
+        double f = pos - (double) i;
+        for (int c = 0; c < 2; c++) {
+            double a = in[i * 2 + c], b = in[(i + 1) * 2 + c];
+            dst[out * 2 + c] = (s16) std::lround(a + (b - a) * f);
+        }
+        out++;
+        pos += step;
+    }
+    // Keep from the frame the next output frame starts at (it and the one after are what it mixes).
+    size_t used = std::min((size_t) pos, have);
+    in.erase(in.begin(), in.begin() + (ptrdiff_t) (used * 2));
+    pos -= (double) used;
+    return out;
+}
+
 // The SPU's frames since the last call, resampled (linearly) to d->rate a second into d->audio.
 void takeAudio()
 {
-    auto& spu = d->nds->spu;
-    s16 chunk[2048];
-    size_t n;
-    while ((n = spu.take(chunk, 1024)) > 0) d->in.insert(d->in.end(), chunk, chunk + n * 2);
-    const size_t have = d->in.size() / 2;
-    const double step = spu.output_rate_hz() / d->rate;
-    int out = 0;
-    const int cap = (int) d->audio.size() / 2;
-    while (out < cap && d->pos + 1 < (double) have) {
-        size_t i = (size_t) d->pos;
-        double f = d->pos - (double) i;
-        for (int c = 0; c < 2; c++) {
-            double a = d->in[i * 2 + c], b = d->in[(i + 1) * 2 + c];
-            d->audio[out * 2 + c] = (s16) std::lround(a + (b - a) * f);
-        }
-        out++;
-        d->pos += step;
-    }
-    // Keep from the frame the next output frame starts at (it and the one after are what it mixes).
-    size_t used = std::min((size_t) d->pos, have);
-    d->in.erase(d->in.begin(), d->in.begin() + (ptrdiff_t) (used * 2));
-    d->pos -= (double) used;
-    d->audioFrames = out;
+    d->audioFrames = resampleSpu(d->nds->spu, d->in, d->pos, d->rate, d->audio.data(), (int) d->audio.size() / 2);
 }
 
 u32 mainRead32(u32 addr)
@@ -303,6 +321,10 @@ bool pk_ndsd_init(const char* romPath, const char* savePath, int sampleRate)
 
 void pk_ndsd_deinit(void)
 {
+    music.playing = false;
+    music.in.clear();
+    music.pos = 0;
+    music.nds.reset();
     if (!d) return;
     if (d->nds) {
         pk_ndsd_flush_save();
@@ -570,14 +592,104 @@ int pk_ndsd_set_cheats(const uint32_t* words, int nWords, const int32_t* lengths
     return (int) d->cheats.size();
 }
 
-// STEADY music copies melonDS's state into a second melonDS: none here (-1 = the song isn't readable, so FF plays
-// SPED-UP).
-int pk_ndsd_bgm(void) { return -1; }
-int pk_ndsd_bgm_state(void) { return 0x7F00; }
-bool pk_ndsd_music_start(void) { return false; }
-int pk_ndsd_music_read(int16_t*, int) { return 0; }
-void pk_ndsd_music_fade_out(int) {}
-void pk_ndsd_music_stop(void) {}
+// STEADY FF music on DSperate: copies live state into a second interpreter-only ds::NDS with ARM9 halted and GPU
+// drawing skipped so ARM7 continues sequencing the current BGM at 1x while the live game runs fast.
+int pk_ndsd_bgm(void)
+{
+    if (!d || !d->field || !d->field->currentBgm) return -1;
+    u32 depth = d->field->bgmDepth ? mainRead32(d->field->bgmDepth) : 0;
+    if (depth > 7) return -1;
+    return (int) (mainRead32(d->field->currentBgm + 0x1C * depth) & 0xFFFF);
+}
+
+int pk_ndsd_bgm_state(void)
+{
+    return d && d->field ? pk_nds_bgm_settle(d->field, mainRead32) : 0x7F00;
+}
+
+bool pk_ndsd_music_start(void)
+{
+    music.playing = false;
+    if (!d || !d->nds) return false;
+    ds::state::Writer w;
+    std::string err;
+    if (!d->nds->save_state(w, err)) {
+        LOGE("DSperate music: save_state failed: %s", err.c_str());
+        return false;
+    }
+    if (!music.nds) {
+        music.nds = boot(d->romPath);
+        if (!music.nds) return false;
+    }
+    ds::NDS& n = *music.nds;
+    const auto& data = w.data();
+    ds::state::Reader r(data.data(), data.size());
+    if (!n.load_state(r, err)) {
+        LOGE("DSperate music: load_state failed: %s", err.c_str());
+        music.nds.reset();
+        return false;
+    }
+    n.io.cpu_io[0].ime = 0;
+    n.io.cpu_io[0].ie = 0;
+    n.io.update_irq(ds::Cpu::ARM9);
+    n.arm9->halted = true;
+    n.gpu.set_frame_skip(true);
+    n.gpu.reg_write(0x04000064u, 0, 32);
+    s16 drop[2048];
+    while (n.spu.take(drop, 1024) > 0) {}
+    music.in.clear();
+    music.pos = 0;
+    music.gain = 1.f;
+    music.gainStep = 0.f;
+    music.playing = true;
+    return true;
+}
+
+int pk_ndsd_music_read(int16_t* out, int maxFrames)
+{
+    if (!d || !music.playing || !music.nds || maxFrames <= 0) return 0;
+    ds::NDS& n = *music.nds;
+    for (int i = 0; i < 16 && !(n.bus.read16(ds::Cpu::ARM9, 0x04000184u) & 0x100); i++) {
+        (void) n.bus.read32(ds::Cpu::ARM9, 0x04100000u);
+    }
+    u8* m = n.bus.main_ram.get();
+    const u32 mask = n.bus.main_ram_size() - 1;
+    const u32 off = 0x027FFF96u & mask;
+    u16 f = (u16) m[off] | ((u16) m[(off + 1) & mask] << 8);
+    if (f & 1) {
+        f &= ~1u;
+        m[off] = (u8) f;
+        m[(off + 1) & mask] = (u8) (f >> 8);
+    }
+    n.io.cpu_io[0].ime = 0;
+    n.io.cpu_io[0].ie = 0;
+    n.arm9->halted = true;
+    n.gpu.set_frame_skip(true);
+    n.run_frame();
+    int got = resampleSpu(n.spu, music.in, music.pos, d->rate, out, maxFrames);
+    if (music.gainStep > 0.f || music.gain < 1.f) {
+        float from = music.gain, to = std::max(0.f, music.gain - music.gainStep);
+        for (int i = 0; i < got; i++) {
+            float g = from + (to - from) * i / std::max(1, got);
+            out[i * 2] = (int16_t) (out[i * 2] * g);
+            out[i * 2 + 1] = (int16_t) (out[i * 2 + 1] * g);
+        }
+        music.gain = to;
+    }
+    return got;
+}
+
+void pk_ndsd_music_fade_out(int frames)
+{
+    if (music.gainStep == 0.f && music.gain > 0.f) music.gainStep = music.gain / std::max(1, frames);
+}
+
+void pk_ndsd_music_stop(void)
+{
+    music.playing = false;
+    music.in.clear();
+    music.pos = 0;
+}
 
 // EXPAND draws melonDS's polygons past the screen: none here.
 void pk_ndsd_wide_enable(bool) {}
