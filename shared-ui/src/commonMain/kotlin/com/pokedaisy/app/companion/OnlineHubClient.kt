@@ -28,7 +28,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-/** Default public HeartGold Reloaded WFC + Online Hub server (Oracle Cloud, port 80 /api/v1/*). */
+/** Default public HeartGold Reloaded WFC + Online Hub server (Oracle Cloud, port 80 /api/v1). */
 const val DEFAULT_ONLINE_HUB_URL = "http://150.136.49.161"
 
 data class HubBadgeDef(val index: Int, val name: String, val leader: String, val region: String)
