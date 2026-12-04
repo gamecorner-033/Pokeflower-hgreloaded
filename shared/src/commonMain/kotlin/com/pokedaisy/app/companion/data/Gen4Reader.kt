@@ -1001,7 +1001,7 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
     }
     val items = readGen4Bag(r, cfg, body)
     val trainer = r.readCoreMemory(body + cfg.trainerOff, 0x28)
-    val trainerName = Gen4Text.decode(IntArray(8) { u16(trainer, it * 2) }).trim().ifEmpty { null }
+    val trainerName = Gen4Text.name(trainer, 0, 8).trim().ifEmpty { null }
     val trainerId = u16(trainer, 0x10)
     val badgesMask = u8(trainer, 0x1A) or ((if (cfg.kantoBadgesOff >= 0) u8(trainer, cfg.kantoBadgesOff) else 0) shl 8)
     val playHours = u16(trainer, 0x22)

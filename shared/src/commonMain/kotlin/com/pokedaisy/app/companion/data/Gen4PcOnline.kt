@@ -28,6 +28,11 @@ private const val GEN4_BOX_STRIDE = 0x1000L
 private const val MAIN_RAM_LO = 0x02000000L
 private const val MAIN_RAM_HI = 0x023E0000L
 
+private fun rU8(b: ByteArray, o: Int): Int = b[o].toInt() and 0xFF
+private fun rU16(b: ByteArray, o: Int): Int = rU8(b, o) or (rU8(b, o + 1) shl 8)
+private fun rU32(b: ByteArray, o: Int): Long =
+    rU8(b, o).toLong() or (rU8(b, o + 1).toLong() shl 8) or (rU8(b, o + 2).toLong() shl 16) or (rU8(b, o + 3).toLong() shl 24)
+
 private val BLOCK_ORDERS = arrayOf(
     "ABCD", "ABDC", "ACBD", "ACDB", "ADBC", "ADCB",
     "BACD", "BADC", "BCAD", "BCDA", "BDAC", "BDCA",
@@ -62,7 +67,7 @@ private fun prngCrypt(src: ByteArray, off: Int, len: Int, seed0: Long): ByteArra
     while (i + 1 < len) {
         s = (s * 0x41C64E6DL + 0x6073L) and 0xFFFFFFFFL
         val k = ((s ushr 16) and 0xFFFFL).toInt()
-        val v = (u16(src, off + i) xor k) and 0xFFFF
+        val v = (rU16(src, off + i) xor k) and 0xFFFF
         out[i] = (v and 0xFF).toByte()
         out[i + 1] = ((v ushr 8) and 0xFF).toByte()
         i += 2
@@ -72,14 +77,14 @@ private fun prngCrypt(src: ByteArray, off: Int, len: Int, seed0: Long): ByteArra
 
 private fun decodeBoxSlot(raw: ByteArray, off: Int, box: Int, slot: Int, cfg: Gen4Config): Gen4PcSlot? {
     if (off + GEN4_PK4_SIZE > raw.size) return null
-    val personality = u32(raw, off)
-    val decrypted = u16(raw, off + 4)
-    val checksum = u16(raw, off + 6)
+    val personality = rU32(raw, off)
+    val decrypted = rU16(raw, off + 4)
+    val checksum = rU16(raw, off + 6)
     if (personality == 0L && checksum == 0) return null
 
     fun validSum(b: ByteArray): Boolean {
         var sum = 0
-        for (i in 0 until 0x80 step 2) sum += u16(b, i)
+        for (i in 0 until 0x80 step 2) sum += rU16(b, i)
         return (sum and 0xFFFF) == checksum
     }
 
@@ -95,24 +100,24 @@ private fun decodeBoxSlot(raw: ByteArray, off: Int, box: Int, slot: Int, cfg: Ge
     val c = blk('C')
     val d = blk('D')
 
-    val rawSpecies = u16(blocks, a)
+    val rawSpecies = rU16(blocks, a)
     if (rawSpecies == 0 || rawSpecies > cfg.maxSpecies) return null
-    val heldItem = u16(blocks, a + 2)
-    val tid = u16(blocks, a + 4)
-    val sid = u16(blocks, a + 6)
-    val exp = u32(blocks, a + 8)
-    val ivWord = u32(blocks, b + 0x10)
+    val heldItem = rU16(blocks, a + 2)
+    val tid = rU16(blocks, a + 4)
+    val sid = rU16(blocks, a + 6)
+    val exp = rU32(blocks, a + 8)
+    val ivWord = rU32(blocks, b + 0x10)
     val isEgg = ((ivWord ushr 30) and 1L) != 0L
-    val flags = u8(blocks, b + 0x18)
+    val flags = rU8(blocks, b + 0x18)
     val form = (flags ushr 3) and 0x1F
     val species = cfg.formSpecies?.invoke(rawSpecies, form) ?: rawSpecies
 
     val shiny = ((tid xor sid xor ((personality and 0xFFFFL).toInt()) xor ((personality ushr 16).toInt())) < 8)
     val nickname = Gen4Text.name(blocks, c, 11).trim()
-    val moves = (0 until 4).map { u16(blocks, b + it * 2) }.filter { it > 0 }
+    val moves = (0 until 4).map { rU16(blocks, b + it * 2) }.filter { it > 0 }
 
     // Approximate level from met level / medium-fast exp curve (good for GTS display; actual level is preserved inside pk4!)
-    val metLevel = (u8(blocks, d + 0x1C) and 0x7F).coerceIn(1, 100)
+    val metLevel = (rU8(blocks, d + 0x1C) and 0x7F).coerceIn(1, 100)
     val estLevel = if (exp > 0L) {
         var lv = 1
         while (lv < 100 && (lv + 1).toLong() * (lv + 1) * (lv + 1) <= exp) lv++
@@ -137,7 +142,7 @@ private fun decodeBoxSlot(raw: ByteArray, off: Int, box: Int, slot: Int, cfg: Ge
 
 private fun pcBaseAddr(cfg: Gen4Config, calls: GameCalls): Pair<Long, HgssPcRamLayout>? {
     val layout = pcRamLayoutFor(cfg) ?: return null
-    val ptr = u32(calls.read(cfg.saveDataPtr, 4), 0)
+    val ptr = rU32(calls.read(cfg.saveDataPtr, 4), 0)
     if (ptr !in MAIN_RAM_LO until MAIN_RAM_HI) return null
     val body = ptr + cfg.bodyOff
     return (body + layout.pcOff) to layout
@@ -145,7 +150,7 @@ private fun pcBaseAddr(cfg: Gen4Config, calls: GameCalls): Pair<Long, HgssPcRamL
 
 private fun markBoxModified(pcBase: Long, layout: HgssPcRamLayout, box: Int, calls: GameCalls) {
     val addr = pcBase + layout.modifiedFlagsOff
-    val cur = u32(calls.read(addr, 4), 0)
+    val cur = rU32(calls.read(addr, 4), 0)
     val next = cur or (1L shl box)
     val out = byteArrayOf(
         (next and 0xFF).toByte(),
@@ -186,7 +191,7 @@ fun takeGen4PcOnlineSlot(
     if (box !in 0 until layout.boxCount || slot !in 0 until GEN4_SLOTS_PER_BOX) return null
     val addr = pcBase + box * GEN4_BOX_STRIDE + slot * GEN4_PK4_SIZE
     val raw = calls.read(addr, GEN4_PK4_SIZE)
-    if (raw.size < GEN4_PK4_SIZE || u32(raw, 0) != expectedPersonality) return null
+    if (raw.size < GEN4_PK4_SIZE || rU32(raw, 0) != expectedPersonality) return null
     if (!calls.write(addr, ByteArray(GEN4_PK4_SIZE))) return null
     markBoxModified(pcBase, layout, box, calls)
     return raw.copyOf(GEN4_PK4_SIZE)
