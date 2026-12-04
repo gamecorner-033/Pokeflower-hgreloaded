@@ -184,6 +184,39 @@ fun OnlineScreen(
         notice = msg
     }
 
+    fun refreshAll() {
+        scope.launch {
+            loading = true
+            offlineError = null
+            try {
+                withContext(Dispatchers.IO) {
+                    if (snapshot.hasData) {
+                        OnlineHubClient.heartbeat(snapshot, status = myStatus)
+                    }
+                    val h = OnlineHubClient.health()
+                    health = h
+                    when (subTab) {
+                        OnlineSubTab.LOBBY -> lobby = OnlineHubClient.fetchLobby(playerId)
+                        OnlineSubTab.GTS -> {
+                            gtsListings = OnlineHubClient.fetchGts(shinyOnly = gtsShinyOnly)
+                            inboxItems = OnlineHubClient.fetchInbox(playerId)
+                        }
+                        OnlineSubTab.TRADE -> {
+                            activeRoom?.let { r ->
+                                activeRoom = OnlineHubClient.tradeState(r.code, playerId) ?: r
+                            }
+                        }
+                        OnlineSubTab.BOARD -> leaderboard = OnlineHubClient.fetchLeaderboard(boardSort)
+                    }
+                }
+            } catch (e: Exception) {
+                offlineError = e.message ?: "Can't reach Online Hub server"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
     fun openPcPicker(purpose: PcPickPurpose) {
         val use = itemUse
         if (use == null || !use.canOnlinePc()) {
@@ -288,39 +321,6 @@ fun OnlineScreen(
                         showNotice("Could not post trade offer.")
                     }
                 }
-            }
-        }
-    }
-
-    fun refreshAll() {
-        scope.launch {
-            loading = true
-            offlineError = null
-            try {
-                withContext(Dispatchers.IO) {
-                    if (snapshot.hasData) {
-                        OnlineHubClient.heartbeat(snapshot, status = myStatus)
-                    }
-                    val h = OnlineHubClient.health()
-                    health = h
-                    when (subTab) {
-                        OnlineSubTab.LOBBY -> lobby = OnlineHubClient.fetchLobby(playerId)
-                        OnlineSubTab.GTS -> {
-                            gtsListings = OnlineHubClient.fetchGts(shinyOnly = gtsShinyOnly)
-                            inboxItems = OnlineHubClient.fetchInbox(playerId)
-                        }
-                        OnlineSubTab.TRADE -> {
-                            activeRoom?.let { r ->
-                                activeRoom = OnlineHubClient.tradeState(r.code, playerId) ?: r
-                            }
-                        }
-                        OnlineSubTab.BOARD -> leaderboard = OnlineHubClient.fetchLeaderboard(boardSort)
-                    }
-                }
-            } catch (e: Exception) {
-                offlineError = e.message ?: "Can't reach Online Hub server"
-            } finally {
-                loading = false
             }
         }
     }
@@ -558,38 +558,40 @@ fun OnlineScreen(
                 onWonderTrade = { openPcPicker(PcPickPurpose.WonderTrade) },
                 onTradeListing = { l -> openPcPicker(PcPickPurpose.GtsTrade(l)) },
                 onCancelListing = { l ->
-                    val use = itemUse ?: return@GtsPane
-                    scope.launch {
-                        val pk4 = withContext(Dispatchers.IO) {
-                            runCatching { OnlineHubClient.gtsCancel(l.id, playerId) }.getOrNull()
-                        }
-                        if (pk4 != null) {
-                            val placed = use.placeOnlinePcSuspend(pk4)
-                            showNotice(
-                                if (placed != null) "Cancelled listing — Pokémon returned to Box ${placed.first + 1}! Save in-game."
-                                else "Cancelled listing, but PC Boxes are full!"
-                            )
-                            refreshAll()
-                        } else {
-                            showNotice("Could not cancel GTS listing.")
+                    itemUse?.let { use ->
+                        scope.launch {
+                            val pk4 = withContext(Dispatchers.IO) {
+                                runCatching { OnlineHubClient.gtsCancel(l.id, playerId) }.getOrNull()
+                            }
+                            if (pk4 != null) {
+                                val placed = use.placeOnlinePcSuspend(pk4)
+                                showNotice(
+                                    if (placed != null) "Cancelled listing — Pokémon returned to Box ${placed.first + 1}! Save in-game."
+                                    else "Cancelled listing, but PC Boxes are full!"
+                                )
+                                refreshAll()
+                            } else {
+                                showNotice("Could not cancel GTS listing.")
+                            }
                         }
                     }
                 },
                 onClaimInbox = { item ->
-                    val use = itemUse ?: return@GtsPane
-                    scope.launch {
-                        val pk4 = withContext(Dispatchers.IO) {
-                            runCatching { OnlineHubClient.claimInbox(item.id, playerId) }.getOrNull()
-                        }
-                        if (pk4 != null) {
-                            val placed = use.placeOnlinePcSuspend(pk4)
-                            showNotice(
-                                if (placed != null) "Claimed ${speciesName(item.species)} into Box ${placed.first + 1}, Slot ${placed.second + 1}! Save in-game."
-                                else "Claimed, but all PC Boxes are full!"
-                            )
-                            refreshAll()
-                        } else {
-                            showNotice("Could not claim inbox item.")
+                    itemUse?.let { use ->
+                        scope.launch {
+                            val pk4 = withContext(Dispatchers.IO) {
+                                runCatching { OnlineHubClient.claimInbox(item.id, playerId) }.getOrNull()
+                            }
+                            if (pk4 != null) {
+                                val placed = use.placeOnlinePcSuspend(pk4)
+                                showNotice(
+                                    if (placed != null) "Claimed ${speciesName(item.species)} into Box ${placed.first + 1}, Slot ${placed.second + 1}! Save in-game."
+                                    else "Claimed, but all PC Boxes are full!"
+                                )
+                                refreshAll()
+                            } else {
+                                showNotice("Could not claim inbox item.")
+                            }
                         }
                     }
                 },

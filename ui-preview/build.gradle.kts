@@ -25,6 +25,7 @@ val previewScreenSources by extra(listOf(
     // Shared with iOS since the DS stack: drawn with the companion's pieces / fetched with Ktor, so compiled here, not in :data.
     "com/pokedaisy/app/DsTouchPane.kt",
     "com/pokedaisy/app/SharedCoverArt.kt",
+    "com/pokedaisy/app/companion/OnlineHubClient.kt",
 ))
 val appIncludes = listOf(
     "SettingsActivity.kt", "KeyEvents.kt", "AndroidCoopSettings.kt", "LibraryActivity.kt", "SavesLocation.kt",
