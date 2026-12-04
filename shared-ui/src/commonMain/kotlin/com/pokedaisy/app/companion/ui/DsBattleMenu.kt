@@ -82,6 +82,8 @@ class DsBattleMenuState {
     /** FIGHT 0, BAG 1, POKéMON 2, RUN 3 (2 x 2: FIGHT BAG / POKéMON RUN). */
     var actionCursor by mutableIntStateOf(0)
     var moveCursor by mutableIntStateOf(0)
+    /** Remembers each active Pokémon's last used move slot (0-3) so FIGHT highlights it instead of resetting to 0. */
+    private val lastMoveByMon = HashMap<Int, Int>()
     /** Pokemon X / Y's actions: FIGHT over BAG, RUN, POKéMON in a row ([XyBattleCorner]). */
     internal var xy = false
 
@@ -89,7 +91,22 @@ class DsBattleMenuState {
     var moveEnabled: (Int) -> Boolean = { true }
     var pickAction: (Int) -> Unit = {}
     var pickMove: (Int) -> Unit = {}
+    var throwBall: (() -> Unit)? = null
     var back: () -> Unit = {}
+
+    fun recordMove(monKey: Int, moveIndex: Int) {
+        val slot = moveIndex.coerceIn(0, 3)
+        lastMoveByMon[monKey] = slot
+        moveCursor = slot
+    }
+
+    fun restoreMoveCursor(monKey: Int) {
+        val saved = lastMoveByMon[monKey]
+        moveCursor = when {
+            saved != null && moveEnabled(saved) -> saved
+            else -> (0..3).firstOrNull { moveEnabled(it) } ?: 0
+        }
+    }
 
     /** A button while the menu is up: true = it's the menu's (kept from the game). */
     fun key(k: MenuKey): Boolean {
@@ -123,6 +140,7 @@ class DsBattleMenuState {
             MenuKey.RIGHT -> to(c - c % 2 + 1)
             MenuKey.A -> if (moves) { if (moveEnabled(c)) pickMove(c) } else if (actionEnabled(c)) pickAction(c)
             MenuKey.B -> if (moves) back()
+            MenuKey.X -> if (!moves && throwBall != null) throwBall?.invoke() else return false
             else -> return false
         }
         return true
@@ -213,16 +231,20 @@ fun DsBattleMenu(
     androidx.compose.runtime.LaunchedEffect(leaving) {
         if (leaving) { kotlinx.coroutines.delay(LEAVE_MS); leaving = false }
     }
+    val activeMon = snapshot.battlePlayer.getOrNull(0)
+    val activeMonKey = activeMon?.let { (it.species shl 8) xor it.level } ?: 0
+    val quickBall = if (wild) battleInput?.lastBall else null
     SideEffect {
-        if (state.mode != mode) {
-            // The moves open on the first; the actions keep their place, as the game's do.
-            if (mode == 2) state.moveCursor = 0
-            state.mode = mode
-        }
         state.actionEnabled = { it != 3 || wild }
         state.moveEnabled = { moves.getOrNull(it)?.let { m -> m.pp > 0 } == true }
+        if (state.mode != mode) {
+            // Keep the last used move highlighted per Pokémon instead of resetting to top-left.
+            if (mode == 2) state.restoreMoveCursor(activeMonKey)
+            state.mode = mode
+        }
         state.pickAction = { if (!busy) { if (it == 3) leaving = true; battleInput?.selectAction(it) } }
-        state.pickMove = { if (!busy) { leaving = true; battleInput?.selectMove(it) } }
+        state.pickMove = { if (!busy) { state.recordMove(activeMonKey, it); leaving = true; battleInput?.selectMove(it) } }
+        state.throwBall = if (quickBall != null) ({ if (!busy) { leaving = true; battleInput?.throwBall() } }) else null
         state.back = { if (!busy) battleInput?.back() }
         state.xy = snapshot.game.isN3ds
     }
@@ -297,13 +319,23 @@ fun DsBattleMenu(
             }
         }
         if (shownMode == 1) {
+            // In wild battles with a Poké Ball ready, reserve a square quick-ball button immediately left of the 2x2 grid.
+            val ballW = if (quickBall != null) (bottom - textTop - ds).coerceAtLeast(0f) else 0f
+            val ballL = if (quickBall != null) buttonsL - gap - ballW else buttonsL
             // The buttons at the strip's right end, the message window filling the rest from the far left.
-            if (!glass) Area(2 * ds, buttonsL - gap) {
+            if (!glass) Area(2 * ds, ballL - gap) {
                 when (look) {
                     DsLook.PLATINUM -> PtMessageWindow(tr("What will {0} do?", battler), ds)
                     DsLook.UNOVA -> UnovaMessage(tr("What will {0} do?", battler), ds)
                     DsLook.UNOVA2 -> UnovaMessage(tr("What will {0} do?", battler), ds, B2_TEXT_SHADOW)
                     else -> DsMessageWindow(tr("What will {0} do?", battler), m, ds, silver = look == DsLook.SOULSILVER)
+                }
+            }
+            if (quickBall != null) {
+                Area(ballL, buttonsL - gap, taps = false) {
+                    DsQuickBallButton(quickBall, !idle, ds, Modifier.fillMaxSize()) {
+                        state.throwBall?.invoke()
+                    }
                 }
             }
             Area(buttonsL, boxW - gap, taps = true) {
@@ -343,6 +375,43 @@ fun DsBattleMenu(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Quick Poké Ball button on the DS battle strip: shows the ball icon + remaining count and throws in one tap (or X). */
+@Composable
+private fun DsQuickBallButton(
+    ball: com.pokedaisy.app.companion.data.ItemView,
+    enabled: Boolean,
+    ds: Float,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    BoxWithConstraints(
+        modifier
+            .alpha(if (enabled) 1f else 0.45f)
+            .drawBehind {
+                val p = ds.coerceAtLeast(1f)
+                drawPixelRoundRect(OUTLINE, radius = 3 * p, step = p)
+                drawRect(RIM, Offset(p, p), Size(size.width - 2 * p, size.height - 2 * p))
+                val innerTop = 2 * p
+                val innerH = (size.height - 4 * p).coerceAtLeast(0f)
+                drawRect(Color(0xFFF4F1E8), Offset(2 * p, innerTop), Size(size.width - 4 * p, innerH * 0.58f))
+                drawRect(Color(0xFFDCD6C4), Offset(2 * p, innerTop + innerH * 0.58f), Size(size.width - 4 * p, innerH * 0.42f))
+            }
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(2.dp),
+    ) {
+        val h = maxHeight
+        if (ball.iconAsset != null) {
+            ItemIcon(ball.iconAsset, size = h * 0.58f, modifier = Modifier.align(Alignment.Center), centerArt = true)
+        } else {
+            Box(Modifier.align(Alignment.Center)) { PokeballDot(alive = true, dotSize = h * 0.48f) }
+        }
+        val cntMetrics = dsTextMetrics(ds, SMALL_SCALE)
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 2.dp, bottom = 1.dp)) {
+            GbaText("${ball.quantity}", CARD_TEXT, CARD_TEXT_SHADOW, cntMetrics, maxLines = 1)
         }
     }
 }

@@ -18,6 +18,7 @@
 
 #include "pk_nds_cores.h"
 #include "pk_nds_field.h"
+#include "pk_nds_sfx.h"
 
 #include "core/nds.h"
 #include "core/state/state.h"
@@ -102,8 +103,37 @@ struct Music {
     std::vector<s16> in;
     double pos = 0;
     float gain = 1.f, gainStep = 0.f;
+    PkNdsSfxMixer sfx;
 };
 Music music;
+
+// Extracts all 16 SPU channels from a DSperate instance via its public Spu::sync_state(Writer) serializer
+// (~1.6 KB, zero submodule patches). Exact field layout from third_party/dsperate/src/core/spu/spu.cpp.
+bool readSpuChannels(ds::NDS& nds, PkNdsSfxChannel out[16])
+{
+    static constexpr size_t kHeader = 8;
+    static constexpr size_t kStride = 99;
+    ds::state::Writer sw;
+    sw.data().reserve(kHeader + 16 * kStride + 128);
+    nds.spu.sync_state(sw);
+    const auto& b = sw.data();
+    if (b.size() < kHeader + 16 * kStride) return false;
+    for (int i = 0; i < 16; i++) {
+        const u8* p = b.data() + kHeader + (size_t) i * kStride;
+        auto& c = out[i];
+        memcpy(&c.cnt, p + 0, 4);
+        memcpy(&c.src, p + 4, 4);
+        memcpy(&c.loop, p + 8, 4);
+        memcpy(&c.len, p + 12, 4);
+        memcpy(&c.timerReload, p + 16, 2);
+        memcpy(&c.pos, p + 22, 4);
+        c.volume = p[30];
+        c.volShift = p[31];
+        c.pan = p[32];
+        c.keyOn = p[33] != 0;
+    }
+    return true;
+}
 
 // The stylus, from any thread: bit 31 = down, x in bits 8-15, y in bits 0-7 (as pk_nds.cpp).
 std::atomic<u32> touch {0};
@@ -324,6 +354,7 @@ void pk_ndsd_deinit(void)
     music.playing = false;
     music.in.clear();
     music.pos = 0;
+    music.sfx.reset();
     music.nds.reset();
     if (!d) return;
     if (d->nds) {
@@ -370,6 +401,12 @@ void pk_ndsd_run_frame(void)
         convert(n.gpu.framebuffer(1), d->bottom);
     }
     takeAudio();
+    if (music.playing) {
+        PkNdsSfxChannel liveCh[16];
+        if (readSpuChannels(n, liveCh)) {
+            music.sfx.observeLive(liveCh, n.bus.main_ram.get(), n.bus.main_ram_size() - 1);
+        }
+    }
     d->fieldBits = pk_ndsd_field_bits();
     const u32 writes = n.cart->sram_writes();
     if (writes != d->saveWrites) {
@@ -641,6 +678,11 @@ bool pk_ndsd_music_start(void)
     music.pos = 0;
     music.gain = 1.f;
     music.gainStep = 0.f;
+    music.sfx.reset();
+    {
+        PkNdsSfxChannel bgmCh[16];
+        if (readSpuChannels(n, bgmCh)) music.sfx.observeMusic(bgmCh);
+    }
     music.playing = true;
     return true;
 }
@@ -666,6 +708,10 @@ int pk_ndsd_music_read(int16_t* out, int maxFrames)
     n.arm9->halted = true;
     n.gpu.set_frame_skip(true);
     n.run_frame();
+    {
+        PkNdsSfxChannel bgmCh[16];
+        if (readSpuChannels(n, bgmCh)) music.sfx.observeMusic(bgmCh);
+    }
     int got = resampleSpu(n.spu, music.in, music.pos, d->rate, out, maxFrames);
     if (music.gainStep > 0.f || music.gain < 1.f) {
         float from = music.gain, to = std::max(0.f, music.gain - music.gainStep);
@@ -676,6 +722,7 @@ int pk_ndsd_music_read(int16_t* out, int maxFrames)
         }
         music.gain = to;
     }
+    music.sfx.mixInto(out, got, d->rate);
     return got;
 }
 
@@ -689,6 +736,7 @@ void pk_ndsd_music_stop(void)
     music.playing = false;
     music.in.clear();
     music.pos = 0;
+    music.sfx.reset();
 }
 
 // EXPAND draws melonDS's polygons past the screen: none here.

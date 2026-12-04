@@ -1,6 +1,7 @@
 package com.pokedaisy.app
 
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT
+import com.pokedaisy.app.companion.data.BATTLE_INPUT_BAG_OPEN
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_PARTY_OPEN
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -25,6 +26,11 @@ class NdsBattleTaps(private val touch: (down: Boolean, x: Int, y: Int) -> Unit) 
         /** The party screen's six panels (left to right, then down) and the SHIFT a panel opens; null = no switch here. */
         val partySlots: List<Pair<Int, Int>>? = null,
         val shift: Pair<Int, Int>? = null,
+        /** Battle Bag quick-ball tap targets: POKé BALLS pocket, slot 0, LAST USED button, and USE button. */
+        val bagPocketBalls: Pair<Int, Int>? = null,
+        val bagFirstSlot: Pair<Int, Int>? = null,
+        val bagLastUsed: Pair<Int, Int>? = null,
+        val bagUse: Pair<Int, Int>? = null,
     )
 
     /** The running game's panels ([layoutFor]); set before its battles. */
@@ -84,6 +90,34 @@ class NdsBattleTaps(private val touch: (down: Boolean, x: Int, y: Int) -> Unit) 
         val open = if (state == BATTLE_INPUT_PARTY_OPEN) emptyList()
             else listOf(Step.Tap(l.actions[2].first, l.actions[2].second))
         queue(open + Step.WaitFor(BATTLE_INPUT_PARTY_OPEN, settle = PARTY_SETTLE) + pick + again, party = true)
+    }
+
+    /**
+     * Quick-throw a Poké Ball from the battle action menu: opens BAG, waits for the Battle Bag to settle,
+     * then either taps LAST USED -> USE (when [useLastUsed] is true) or POKé BALLS -> first slot -> USE.
+     */
+    fun throwBall(useLastUsed: Boolean = false) {
+        val l = layout
+        val bag = l.actions.getOrNull(1) ?: return
+        val use = l.bagUse ?: return
+        val stepsList = mutableListOf<Step>(
+            Step.Tap(bag.first, bag.second),
+            Step.WaitFor(BATTLE_INPUT_BAG_OPEN, settle = BAG_SETTLE),
+        )
+        if (useLastUsed && l.bagLastUsed != null) {
+            stepsList += Step.Tap(l.bagLastUsed.first, l.bagLastUsed.second)
+            stepsList += Step.Wait(BAG_STEP_FRAMES)
+            stepsList += Step.Tap(use.first, use.second)
+        } else {
+            val pocket = l.bagPocketBalls ?: return
+            val slot = l.bagFirstSlot ?: return
+            stepsList += Step.Tap(pocket.first, pocket.second)
+            stepsList += Step.Wait(BAG_STEP_FRAMES)
+            stepsList += Step.Tap(slot.first, slot.second)
+            stepsList += Step.Wait(BAG_STEP_FRAMES)
+            stepsList += Step.Tap(use.first, use.second)
+        }
+        queue(stepsList)
     }
 
     /** The move panel's CANCEL (back to FIGHT / BAG / RUN / POKéMON). */
@@ -172,6 +206,11 @@ class NdsBattleTaps(private val touch: (down: Boolean, x: Int, y: Int) -> Unit) 
             // The party screen's panels (two columns of three) and the SHIFT plate a panel opens (headless on HeartGold).
             partySlots = listOf(64 to 23, 192 to 23, 64 to 71, 192 to 71, 64 to 119, 192 to 119),
             shift = 128 to 80,
+            // Battle Bag touch rects (HeartGold / SoulSilver battle_bag.c): POKé BALLS pocket, slot 0, LAST USED, USE.
+            bagPocketBalls = 192 to 40,
+            bagFirstSlot = 64 to 32,
+            bagLastUsed = 100 to 172,
+            bagUse = 100 to 172,
         )
         /** Black / White's and their sequels' (headless in White and Black 2: FIGHT the big plate up top, BAG / RUN /
          * POKéMON along the bottom, the cards 2 x 2 from y 35, the return arrow bottom right). */
@@ -197,5 +236,8 @@ class NdsBattleTaps(private val touch: (down: Boolean, x: Int, y: Int) -> Unit) 
         /** A panel's page (SHIFT) takes a touch 10 frames after the panel's (headless); a little more. */
         private const val SHIFT_FRAMES = 12
         private const val SWITCH_CHECK_FRAMES = 60
+        /** Battle Bag fade-in settle and step delay between pocket / item / USE taps. */
+        private const val BAG_SETTLE = 45
+        private const val BAG_STEP_FRAMES = 12
     }
 }

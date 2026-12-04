@@ -60,4 +60,37 @@ class DsBattleMenuStateTest {
         assertFalse(state.key(MenuKey.A))
         assertFalse(state.key(MenuKey.DOWN))
     }
+
+    @Test
+    fun remembersLastUsedMovePerPokemonAndFallsBackWhenOutOfPp() {
+        state.moveEnabled = { it != 1 }
+        state.recordMove(monKey = 101, moveIndex = 3)
+        state.recordMove(monKey = 202, moveIndex = 2)
+
+        state.restoreMoveCursor(101)
+        assertEquals(3, state.moveCursor)
+        state.restoreMoveCursor(202)
+        assertEquals(2, state.moveCursor)
+        state.restoreMoveCursor(303)
+        assertEquals(0, state.moveCursor)
+
+        // If the remembered move runs out of PP, fall back to first move with PP > 0.
+        state.moveEnabled = { it == 2 }
+        state.restoreMoveCursor(101)
+        assertEquals(2, state.moveCursor)
+    }
+
+    @Test
+    fun xButtonTriggersQuickBallOnActionMenuOnly() {
+        var thrown = 0
+        state.throwBall = { thrown++ }
+        state.mode = 1
+        assertTrue(state.key(MenuKey.X))
+        assertEquals(1, thrown)
+
+        // On move menu, X is not consumed as throwBall.
+        state.mode = 2
+        assertFalse(state.key(MenuKey.X))
+        assertEquals(1, thrown)
+    }
 }

@@ -522,8 +522,28 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
             if (::engine.isInitialized) engine.battleBack()
         }
         override val canSwitch get() = ::engine.isInitialized && (engine.battleSwitchAddrs != null || dsSwitchWorks())
-        override val lastBall get() = if (::engine.isInitialized) engine.playback.lastBall?.current else null
-        override fun throwBall() { if (::engine.isInitialized) engine.playback.lastBall?.throwBall() }
+        private var dsBallThrown = false
+        override val lastBall: com.pokedaisy.app.companion.data.ItemView?
+            get() {
+                if (!::engine.isInitialized) return null
+                if (romIsNds) {
+                    if (!engine.dsBagMapped) return null
+                    val snap = telemetry.snapshot.value
+                    if (!snap.inBattle || snap.enemyParty.isNotEmpty()) return null
+                    return snap.items.firstOrNull { it.pocket == com.pokedaisy.app.companion.data.POCKET_POKE_BALLS && it.quantity > 0 }
+                }
+                return engine.playback.lastBall?.current
+            }
+        override fun throwBall() {
+            if (!::engine.isInitialized) return
+            if (romIsNds) {
+                closeCompanionWindow()
+                engine.battleDsThrowBall(useLastUsed = dsBallThrown)
+                dsBallThrown = true
+                return
+            }
+            engine.playback.lastBall?.throwBall()
+        }
         override fun switchTo(personality: Long) {
             closeCompanionWindow()
             if (!::engine.isInitialized) return

@@ -378,6 +378,12 @@ class EmulatorEngine(
     /** A DS game's POKéMON: the party screen's panel at [place] and its SHIFT ([NdsBattleTaps.switchTo]). */
     fun battleDsSwitchTo(place: Int) = ndsTaps.switchTo(place)
 
+    /** A DS game's quick Poké Ball throw from the battle menu ([NdsBattleTaps.throwBall]). */
+    fun battleDsThrowBall(useLastUsed: Boolean = false) = ndsTaps.throwBall(useLastUsed)
+
+    /** The running DS game's battle bag quick-ball taps are mapped ([NdsBattleTaps.Layout.bagUse]). */
+    val dsBagMapped: Boolean get() = ndsTaps.layout.bagUse != null
+
     /** The running DS game's party screen is mapped ([NdsBattleTaps.Layout.partySlots]). */
     val dsSwitchMapped: Boolean get() = ndsTaps.layout.partySlots != null
 
