@@ -147,6 +147,11 @@ data class Telemetry(
     val enemyPartySlots: List<Int> = emptyList(),
     /** The player's money; null = not read for this game (see [readMoney]). */
     val money: Long? = null,
+    /** Trainer profile summary for the Online Hub & leaderboard. */
+    val trainerName: String? = null,
+    val trainerId: Int = 0,
+    val badgesMask: Int = 0,
+    val playMinutes: Int = 0,
     /** The current map's size in metatiles and gMapHeader.mapType (see [readMapShape]); 0 / -1 = unknown. */
     val mapWidth: Int = 0,
     val mapHeight: Int = 0,

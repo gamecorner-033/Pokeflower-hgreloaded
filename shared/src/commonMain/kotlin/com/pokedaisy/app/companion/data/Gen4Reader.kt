@@ -1000,7 +1000,13 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
             ?: lastGoodParty[slot]?.takeIf { it.personality == personality }
     }
     val items = readGen4Bag(r, cfg, body)
-    val trainer = r.readCoreMemory(body + cfg.trainerOff, 0x1C)
+    val trainer = r.readCoreMemory(body + cfg.trainerOff, 0x28)
+    val trainerName = Gen4Text.decode(IntArray(8) { u16(trainer, it * 2) }).trim().ifEmpty { null }
+    val trainerId = u16(trainer, 0x10)
+    val badgesMask = u8(trainer, 0x1A) or ((if (cfg.kantoBadgesOff >= 0) u8(trainer, cfg.kantoBadgesOff) else 0) shl 8)
+    val playHours = u16(trainer, 0x22)
+    val playMins = u8(trainer, 0x24)
+    val playMinutes = if (playHours in 0..999 && playMins in 0..59) playHours * 60 + playMins else 0
     val location = r.readCoreMemory(body + cfg.locationOff, 0x14)
     val map = cfg.townMap?.let { readGen4TownMap(r, it, body, cfg.locationOff) }
     // The live map and position where the field has them (the save's Location only moves on a warp or a save).
@@ -1050,6 +1056,10 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
         itemCount = items.size,
         items = items,
         money = u32(trainer, 0x14).takeIf { it <= 999_999 },
+        trainerName = trainerName,
+        trainerId = trainerId,
+        badgesMask = badgesMask,
+        playMinutes = playMinutes,
         playerGender = u8(trainer, 0x18).takeIf { it <= 1 } ?: -1,
         mapSecName = cfg.placeName(mapHeader),
         repelSteps = cfg.repelStepsOff?.let { u8(r.readCoreMemory(body + it, 1), 0) },

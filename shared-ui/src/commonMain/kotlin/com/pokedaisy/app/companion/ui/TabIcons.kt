@@ -398,6 +398,29 @@ internal object TabIcons {
             'l' to Color(0xFF8890A0), 'g' to Color(0xFF38B048)),
     )
 
+    // ONLINE: a blue & green globe with latitude/longitude lines.
+    private val online = TabIcon(
+        listOf(
+            ".....kkkkkk.....",
+            "...kkbbggbbkk...",
+            "..kbbggggggbbk..",
+            ".kbbkggggggkbbk.",
+            ".kbkbbbggbbbkbbk",
+            "kbbkbbbbbbbbkbbk",
+            "kggkkkkkkkkkkggk",
+            "kggkbbggggbbkggk",
+            "kggkbbggggbbkggk",
+            "kbbkkkkkkkkkkbbk",
+            "kbbkbbbbgbbbkbbk",
+            ".kbkbbbgggbbkbk.",
+            ".kbbkbbgggkkbbk.",
+            "..kbbggggggbbk..",
+            "...kkbbbbbbkk...",
+            ".....kkkkkk.....",
+        ),
+        mapOf('k' to OUTLINE, 'b' to Color(0xFF48A8F8), 'g' to Color(0xFF58D078)),
+    )
+
     /** A tab id's icon; null for a tab without one (BATTLE and SETTINGS never sit on the MORE grid). */
     fun forTab(id: String): TabIcon? = when (id) {
         "HOME" -> home
@@ -408,6 +431,7 @@ internal object TabIcons {
         "MAP" -> map
         "ITEMS" -> bag
         "BOXES" -> boxes
+        "ONLINE" -> online
         "GUIDE" -> guide
         "NUZLOCKE" -> grave
         "HUNT" -> sparkles

@@ -286,6 +286,11 @@ data class SnapshotView(
     val enemyNext: Int = -1,
     /** The player's money; null = unknown for this game. */
     val money: Long? = null,
+    /** Trainer profile summary for the Online Hub & leaderboard. */
+    val trainerName: String? = null,
+    val trainerId: Int = 0,
+    val badgesMask: Int = 0,
+    val playMinutes: Int = 0,
     /** The current map's size and type, for the player's spot on the region map (see [PlayerMapTile]). */
     val mapWidth: Int = 0,
     val mapHeight: Int = 0,
@@ -672,6 +677,10 @@ fun buildSnapshotView(t: Telemetry): SnapshotView {
                 t.enemyParty.getOrNull(t.enemyActive)?.hp == 0
         } ?: -1,
         money = t.money,
+        trainerName = t.trainerName,
+        trainerId = t.trainerId,
+        badgesMask = t.badgesMask,
+        playMinutes = t.playMinutes,
         mapWidth = t.mapWidth,
         mapHeight = t.mapHeight,
         mapType = t.mapType,

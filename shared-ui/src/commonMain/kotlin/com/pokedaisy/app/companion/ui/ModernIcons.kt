@@ -47,6 +47,7 @@ enum class ModernGlyph(val top: Color, val low: Color) {
     MAP(Color(0xFF66D2A4), Color(0xFF1C9A6A)),
     BAG(Color(0xFFFFC85C), Color(0xFFEE861A)),
     BOXES(Color(0xFF7AB0FF), Color(0xFF3B6CE0)),
+    ONLINE(Color(0xFF4CD6A0), Color(0xFF1A9E74)),
     GUIDE(Color(0xFFA596FF), Color(0xFF5848DE)),
     NUZLOCKE(Color(0xFFA2AABB), Color(0xFF5E6676)),
     HUNT(Color(0xFFFFE07A), Color(0xFFE8A010)),
@@ -91,7 +92,7 @@ enum class ModernGlyph(val top: Color, val low: Color) {
     companion object {
         /** A companion tab's glyph (its id, `"ITEMS"`...), null for one without. */
         fun forTab(id: String): ModernGlyph? = when (id) {
-            "HOME" -> HOME; "PARTY" -> PARTY; "DEX" -> DEX; "MAP" -> MAP; "ITEMS" -> BAG; "BOXES" -> BOXES; "GUIDE" -> GUIDE
+            "HOME" -> HOME; "PARTY" -> PARTY; "DEX" -> DEX; "MAP" -> MAP; "ITEMS" -> BAG; "BOXES" -> BOXES; "ONLINE" -> ONLINE; "GUIDE" -> GUIDE
             "NUZLOCKE" -> NUZLOCKE; "HUNT" -> HUNT; "MISSIONS" -> MISSIONS; "CARD" -> CARD; "STATES" -> STATES; "ACHIEVEMENTS" -> ACHIEVEMENTS
             "BATTLE" -> BATTLE; "SETTINGS" -> SETTINGS; "MORE" -> MORE; "DUNGEON" -> DUNGEON; "JOBS" -> JOBS
             else -> null
@@ -333,6 +334,13 @@ fun DrawScope.drawGlyph(glyph: ModernGlyph, c: Color) {
             rrect(9f, 2f, 6f, 4f, 1.2f)
             line(8f, 11f, 13f, 11f, 1.6f); line(8f, 16f, 11.5f, 16f, 1.6f)
             path { m(13.5f, 16f); l(15.2f, 17.8f); l(18f, 13.5f) }
+        }
+        ModernGlyph.ONLINE -> {
+            // A globe with meridian and equator lines.
+            circle(12f, 12f, 8.5f, fill = false)
+            line(3.5f, 12f, 20.5f, 12f, 1.6f)
+            path { m(12f, 3.5f); q(7.5f, 12f, 12f, 20.5f) }
+            path { m(12f, 3.5f); q(16.5f, 12f, 12f, 20.5f) }
         }
         ModernGlyph.DUNGEON -> {
             // A cave's mouth, stairs going down into it.

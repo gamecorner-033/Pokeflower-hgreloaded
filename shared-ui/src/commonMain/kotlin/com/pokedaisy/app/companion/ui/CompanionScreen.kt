@@ -86,6 +86,7 @@ import com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_PARTY_OPEN
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_TARGET_SELECT
 import com.pokedaisy.app.companion.data.GameKind
+import com.pokedaisy.app.companion.data.isDsGame
 import com.pokedaisy.app.companion.data.isN3ds
 import com.pokedaisy.app.companion.data.isPcGame
 import com.pokedaisy.app.companion.data.isPmd
@@ -221,6 +222,7 @@ fun CompanionScreen(
         val ready = snapshot.hasData
         var loaded by remember { mutableStateOf(ready) }
         LaunchedEffect(ready) { if (ready) loaded = true }
+        OnlineHeartbeatEffect(snapshot)
         // The PARTY tab's open summary (MonDetailScreen), by party index so it
         // follows live data; null = the party slots.
         var detailIndex by remember { mutableStateOf(initialMonIndex) }
@@ -364,6 +366,7 @@ fun CompanionScreen(
                 "GUIDE" -> guide != null || id in cachedTabs
                 "CARD" -> card != null && cardArt?.style == card.style || id in cachedTabs
                 "BOXES" -> snapshot.pcBoxes != null || id in cachedTabs
+                "ONLINE" -> game.isDsGame
                 // The game's own mission log (Unbound's), where its config has one.
                 "MISSIONS" -> com.pokedaisy.app.companion.FlaggedFeatures.missions && (snapshot.missions != null || id in cachedTabs)
                 "ACHIEVEMENTS" -> achievements != null
@@ -1013,6 +1016,8 @@ fun CompanionScreen(
                             NuzlockeScreen(snapshot.regionMapSectionId, snapshot.location.mapSecName)
                         } else if (tab == "ACHIEVEMENTS") {
                             AchievementsScreen(achievements, focus = achievementFocus, onFocused = { achievementFocus = null })
+                        } else if (tab == "ONLINE") {
+                            OnlineScreen(snapshot)
                         } else if (tab == "STATES") {
                             // Same: its own OPTION-style windows over the backdrop.
                             StatesScreen(slots, snapshot.frameCounter)
@@ -1268,6 +1273,7 @@ internal fun companionTabLabel(id: String): String = when (id) {
     "MISSIONS" -> if (activeGame == GameKind.ODYSSEY || activeGame == GameKind.RHYTHM) tr("QUESTS") else tr("MISSIONS")
     "CARD" -> tr("CARD")
     "BOXES" -> tr("BOXES")
+    "ONLINE" -> tr("ONLINE")
     "STATES" -> tr("STATES")
     "BATTLE" -> tr("BATTLE")
     "SETTINGS" -> tr("SETTINGS")
