@@ -928,6 +928,10 @@ object PokeDaisyHost {
             override fun tradeEvolve(slot: Int, personality: Long, done: (com.pokedaisy.app.companion.data.TradeEvoResult) -> Unit) =
                 if (dsFields.canTradeEvo()) dsFields.tradeEvolve(slot, personality, done) else quickHatchUse.tradeEvolve(slot, personality, done)
             override fun canPc() = dsFields.canPc() || sharedPc.available()
+            override fun canOnlinePc() = dsFields.canOnlinePc()
+            override fun readOnlinePc(done: (List<com.pokedaisy.app.companion.data.Gen4PcSlot>) -> Unit) = dsFields.readOnlinePc(done)
+            override fun takeOnlinePc(box: Int, slot: Int, personality: Long, done: (ByteArray?) -> Unit) = dsFields.takeOnlinePc(box, slot, personality, done)
+            override fun placeOnlinePc(pk4: ByteArray, preferBox: Int, preferSlot: Int, done: (Pair<Int, Int>?) -> Unit) = dsFields.placeOnlinePc(pk4, preferBox, preferSlot, done)
             override fun openPc(done: (com.pokedaisy.app.companion.data.ItemUseOutcome) -> Unit) =
                 if (dsFields.canPc()) dsFields.openPc(done) else sharedPc.open(done)
         }

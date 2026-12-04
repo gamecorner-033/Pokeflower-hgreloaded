@@ -1017,7 +1017,7 @@ fun CompanionScreen(
                         } else if (tab == "ACHIEVEMENTS") {
                             AchievementsScreen(achievements, focus = achievementFocus, onFocused = { achievementFocus = null })
                         } else if (tab == "ONLINE") {
-                            OnlineScreen(snapshot)
+                            OnlineScreen(snapshot, itemUse = itemUse)
                         } else if (tab == "STATES") {
                             // Same: its own OPTION-style windows over the backdrop.
                             StatesScreen(slots, snapshot.frameCounter)

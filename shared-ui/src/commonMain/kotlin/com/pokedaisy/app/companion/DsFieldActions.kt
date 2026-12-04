@@ -111,6 +111,44 @@ open class DsFieldActions(
     /** Whether DS Trade Evolutions are both supported and enabled in settings. */
     fun tradeEvoActive(): Boolean = canTradeEvo() && tradeEvoEnabled()
 
+    /** Whether live Gen 4 PC Box `.pk4` read/write is available for Online GTS & Trading (works on DSperate & melonDS). */
+    fun canOnlinePc(): Boolean = session() != null && dsConfig()?.let { it.kantoBadgesOff >= 0 } == true
+
+    fun readOnlinePc(done: (List<com.pokedaisy.app.companion.data.Gen4PcSlot>) -> Unit) {
+        val cfg = dsConfig() ?: return deliver { done(emptyList()) }
+        val currentSession = session() ?: return deliver { done(emptyList()) }
+        val visit = generation.value
+        currentSession.requestField(snapshot().inBattle) { calls, _ ->
+            if (!isCurrent(visit)) return@requestField
+            val out = runCatching { com.pokedaisy.app.companion.data.readGen4PcOnlineSlots(cfg, calls) }.getOrDefault(emptyList())
+            send(visit) { done(out) }
+        }
+    }
+
+    fun takeOnlinePc(box: Int, slot: Int, personality: Long, done: (ByteArray?) -> Unit) {
+        val cfg = dsConfig() ?: return deliver { done(null) }
+        val currentSession = session() ?: return deliver { done(null) }
+        if (snapshot().inBattle) return deliver { done(null) }
+        val visit = generation.value
+        currentSession.requestField(false) { calls, _ ->
+            if (!isCurrent(visit)) return@requestField
+            val out = runCatching { com.pokedaisy.app.companion.data.takeGen4PcOnlineSlot(cfg, calls, box, slot, personality) }.getOrNull()
+            send(visit) { done(out) }
+        }
+    }
+
+    fun placeOnlinePc(pk4: ByteArray, preferBox: Int = -1, preferSlot: Int = -1, done: (Pair<Int, Int>?) -> Unit) {
+        val cfg = dsConfig() ?: return deliver { done(null) }
+        val currentSession = session() ?: return deliver { done(null) }
+        if (snapshot().inBattle) return deliver { done(null) }
+        val visit = generation.value
+        currentSession.requestField(false) { calls, _ ->
+            if (!isCurrent(visit)) return@requestField
+            val out = runCatching { com.pokedaisy.app.companion.data.placeGen4PcOnlineMon(cfg, calls, pk4, preferBox, preferSlot) }.getOrNull()
+            send(visit) { done(out) }
+        }
+    }
+
     /** The first non-egg party Pokémon that knows FLY: its party slot and personality. */
     private fun dsFlyer(): Pair<Int, Long>? = snapshot().party.withIndex().firstOrNull { (_, m) ->
         !m.isEgg && m.moves.any { it.id == GEN4_MOVE_FLY }

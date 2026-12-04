@@ -1,7 +1,11 @@
 package com.pokedaisy.app.companion
 
+import com.pokedaisy.app.companion.data.Gen4PcSlot
 import com.pokedaisy.app.companion.data.MonView
 import com.pokedaisy.app.companion.data.SnapshotView
+import com.pokedaisy.app.companion.data.speciesName
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -162,6 +166,24 @@ data class HubTradeRoom(
     val guestOffer: HubMonSummary?,
     val hostConfirmed: Boolean,
     val guestConfirmed: Boolean,
+    val receivedPk4B64: String? = null,
+)
+
+data class HubWonderResult(
+    val ok: Boolean,
+    val matched: Boolean,
+    val receivedPk4: ByteArray? = null,
+    val species: Int = 0,
+    val level: Int = 1,
+    val fromName: String = "",
+)
+
+data class HubGtsTradeResult(
+    val ok: Boolean,
+    val receivedPk4: ByteArray? = null,
+    val species: Int = 0,
+    val fromName: String = "",
+    val error: String? = null,
 )
 
 data class HubHealth(
@@ -518,6 +540,125 @@ object OnlineHubClient {
         return res.bool("ok")
     }
 
+    fun encodePk4(bytes: ByteArray): String = bytes.toByteString().base64()
+    fun decodePk4(b64: String?): ByteArray? = b64?.takeIf { it.isNotBlank() }?.decodeBase64()?.toByteArray()
+
+    suspend fun gtsDeposit(
+        playerId: String,
+        trainerName: String,
+        mon: Gen4PcSlot,
+        pk4: ByteArray,
+        wantSpecies: Int = 0,
+        note: String = "",
+    ): Boolean {
+        val res = postJson("/api/v1/gts/deposit", buildJsonObject {
+            put("player_id", playerId)
+            put("trainer_name", trainerName)
+            put("species", mon.species)
+            put("form", mon.form)
+            put("level", mon.level)
+            put("shiny", mon.shiny)
+            put("nickname", mon.nickname)
+            put("held_item", mon.heldItem)
+            put("pk4_b64", encodePk4(pk4))
+            put("want_species", wantSpecies)
+            put("want_min_level", 1)
+            put("want_max_level", 100)
+            put("note", note)
+        })
+        return res.bool("ok")
+    }
+
+    suspend fun gtsTrade(
+        listingId: Int,
+        playerId: String,
+        trainerName: String,
+        mon: Gen4PcSlot,
+        pk4: ByteArray,
+    ): HubGtsTradeResult {
+        val res = postJson("/api/v1/gts/trade", buildJsonObject {
+            put("listing_id", listingId)
+            put("player_id", playerId)
+            put("trainer_name", trainerName)
+            put("species", mon.species)
+            put("form", mon.form)
+            put("level", mon.level)
+            put("shiny", mon.shiny)
+            put("nickname", mon.nickname)
+            put("pk4_b64", encodePk4(pk4))
+        })
+        return HubGtsTradeResult(
+            ok = res.bool("ok"),
+            receivedPk4 = decodePk4(res.str("received_pk4_b64")),
+            species = res.int("species"),
+            fromName = res.str("from_name"),
+            error = res.str("error").ifEmpty { null },
+        )
+    }
+
+    suspend fun gtsCancel(listingId: Int, playerId: String): ByteArray? {
+        val res = postJson("/api/v1/gts/cancel", buildJsonObject {
+            put("listing_id", listingId)
+            put("player_id", playerId)
+        })
+        return if (res.bool("ok")) decodePk4(res.str("returned_pk4_b64")) else null
+    }
+
+    suspend fun claimInbox(inboxId: Int, playerId: String): ByteArray? {
+        val res = postJson("/api/v1/gts/claim", buildJsonObject {
+            put("inbox_id", inboxId)
+            put("player_id", playerId)
+        })
+        return if (res.bool("ok")) decodePk4(res.str("pk4_b64")) else null
+    }
+
+    suspend fun wonderSubmit(
+        playerId: String,
+        trainerName: String,
+        mon: Gen4PcSlot,
+        pk4: ByteArray,
+    ): HubWonderResult {
+        val res = postJson("/api/v1/wonder/submit", buildJsonObject {
+            put("player_id", playerId)
+            put("trainer_name", trainerName)
+            put("species", mon.species)
+            put("form", mon.form)
+            put("level", mon.level)
+            put("shiny", mon.shiny)
+            put("nickname", mon.nickname)
+            put("pk4_b64", encodePk4(pk4))
+        })
+        return HubWonderResult(
+            ok = res.bool("ok"),
+            matched = res.bool("matched"),
+            receivedPk4 = decodePk4(res.str("received_pk4_b64")),
+            species = res.int("species"),
+            level = res.int("level", 1),
+            fromName = res.str("from_name"),
+        )
+    }
+
+    suspend fun tradeOffer(code: String, playerId: String, mon: Gen4PcSlot, pk4: ByteArray): HubTradeRoom? {
+        val res = postJson("/api/v1/trade/${code.trim().uppercase()}/offer", buildJsonObject {
+            put("player_id", playerId)
+            put("pk4_b64", encodePk4(pk4))
+            put("offer", buildJsonObject {
+                put("species", mon.species)
+                put("name", mon.nickname.ifBlank { speciesName(mon.species) })
+                put("level", mon.level)
+                put("shiny", mon.shiny)
+            })
+        })
+        return parseTradeRoom(res)
+    }
+
+    suspend fun tradeConfirm(code: String, playerId: String): HubTradeRoom? {
+        val res = postJson("/api/v1/trade/${code.trim().uppercase()}/confirm", buildJsonObject {
+            put("player_id", playerId)
+        })
+        return parseTradeRoom(res)
+    }
+
     private fun parseTradeRoom(res: JsonObject): HubTradeRoom? {
         if (!res.bool("ok")) return null
         val r = res["room"] as? JsonObject ?: return null
@@ -532,6 +673,7 @@ object OnlineHubClient {
             guestOffer = (r["guest_offer"] as? JsonObject)?.let(::parseMon),
             hostConfirmed = r.bool("host_confirmed"),
             guestConfirmed = r.bool("guest_confirmed"),
+            receivedPk4B64 = r.str("received_pk4_b64").ifEmpty { null },
         )
     }
 }

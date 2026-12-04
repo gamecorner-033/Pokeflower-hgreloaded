@@ -98,6 +98,12 @@ interface ItemUse {
 
     fun canSwapBox(): Boolean = false
 
+    /** Live Gen 4 PC Box `.pk4` read/take/place for the Online Hub (GTS, Wonder Trade, Link Trade Rooms). */
+    fun canOnlinePc(): Boolean = false
+    fun readOnlinePc(done: (List<com.pokedaisy.app.companion.data.Gen4PcSlot>) -> Unit) = done(emptyList())
+    fun takeOnlinePc(box: Int, slot: Int, personality: Long, done: (ByteArray?) -> Unit) = done(null)
+    fun placeOnlinePc(pk4: ByteArray, preferBox: Int = -1, preferSlot: Int = -1, done: (Pair<Int, Int>?) -> Unit) = done(null)
+
     /** The PC's moves reach the current box only (the Game Boy games keep the others apart, written on a box change). */
     fun boxMovesCurrentOnly(): Boolean = false
 

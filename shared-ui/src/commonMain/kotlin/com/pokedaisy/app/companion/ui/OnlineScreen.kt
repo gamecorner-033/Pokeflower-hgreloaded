@@ -48,7 +48,9 @@ import com.pokedaisy.app.companion.HubMonSummary
 import com.pokedaisy.app.companion.HubPlayer
 import com.pokedaisy.app.companion.HubPlayerProfile
 import com.pokedaisy.app.companion.HubTradeRoom
+import com.pokedaisy.app.companion.ItemUse
 import com.pokedaisy.app.companion.OnlineHubClient
+import com.pokedaisy.app.companion.data.Gen4PcSlot
 import com.pokedaisy.app.companion.data.SnapshotView
 import com.pokedaisy.app.companion.data.hasData
 import com.pokedaisy.app.companion.data.isDsGame
@@ -58,7 +60,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 private enum class OnlineSubTab(val label: String) {
     LOBBY("LOBBY"),
@@ -120,15 +124,32 @@ fun OnlineHeartbeatEffect(snapshot: SnapshotView) {
     }
 }
 
+private sealed class PcPickPurpose {
+    data object GtsDeposit : PcPickPurpose()
+    data object WonderTrade : PcPickPurpose()
+    data class GtsTrade(val listing: HubGtsListing) : PcPickPurpose()
+    data class RoomOffer(val code: String) : PcPickPurpose()
+}
+
+private suspend fun ItemUse.readOnlinePcSuspend(): List<Gen4PcSlot> =
+    suspendCancellableCoroutine { cont -> readOnlinePc { if (cont.isActive) cont.resume(it) } }
+
+private suspend fun ItemUse.takeOnlinePcSuspend(box: Int, slot: Int, personality: Long): ByteArray? =
+    suspendCancellableCoroutine { cont -> takeOnlinePc(box, slot, personality) { if (cont.isActive) cont.resume(it) } }
+
+private suspend fun ItemUse.placeOnlinePcSuspend(pk4: ByteArray, preferBox: Int = -1, preferSlot: Int = -1): Pair<Int, Int>? =
+    suspendCancellableCoroutine { cont -> placeOnlinePc(pk4, preferBox, preferSlot) { if (cont.isActive) cont.resume(it) } }
+
 /**
  * The unified ONLINE tab: Lobby + Chat + Option-A Battle Matchmaking,
- * Interactive GTS + Inbox, Link Trade Rooms, and Leaderboard with Badge
+ * Interactive GTS + Wonder Trade + Inbox, Link Trade Rooms, and Leaderboard with Badge
  * Status & Teams Used to Win Gyms — all styled with PokeFlower's OPTION UI.
  */
 @Composable
 fun OnlineScreen(
     snapshot: SnapshotView,
     modifier: Modifier = Modifier,
+    itemUse: ItemUse? = null,
 ) {
     val m = rememberGbaTextMetrics()
     val small = rememberGbaTextMetrics(1f)
@@ -149,6 +170,11 @@ fun OnlineScreen(
     var showInbox by remember { mutableStateOf(false) }
     var activeRoom by remember { mutableStateOf<HubTradeRoom?>(null) }
     var roomCodeInput by remember { mutableStateOf("") }
+    var myRoomOfferSlot by remember { mutableStateOf<Gen4PcSlot?>(null) }
+    var swappedRoomCodes by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pcPickPurpose by remember { mutableStateOf<PcPickPurpose?>(null) }
+    var pcSlots by remember { mutableStateOf<List<Gen4PcSlot>>(emptyList()) }
+    var pcLoading by remember { mutableStateOf(false) }
     var chatInput by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     var offlineError by remember { mutableStateOf<String?>(null) }
@@ -156,6 +182,114 @@ fun OnlineScreen(
 
     fun showNotice(msg: String) {
         notice = msg
+    }
+
+    fun openPcPicker(purpose: PcPickPurpose) {
+        val use = itemUse
+        if (use == null || !use.canOnlinePc()) {
+            showNotice("PC Box sync requires HeartGold / SoulSilver / Reloaded running.")
+            return
+        }
+        if (snapshot.inBattle) {
+            showNotice("Finish your battle before moving PC Box Pokémon.")
+            return
+        }
+        pcPickPurpose = purpose
+        pcLoading = true
+        scope.launch {
+            pcSlots = use.readOnlinePcSuspend().filter { !it.isEgg }
+            pcLoading = false
+        }
+    }
+
+    fun handlePcSlotPicked(chosen: Gen4PcSlot) {
+        val purpose = pcPickPurpose ?: return
+        val use = itemUse ?: return
+        pcPickPurpose = null
+        scope.launch {
+            when (purpose) {
+                is PcPickPurpose.GtsDeposit -> {
+                    val pk4 = use.takeOnlinePcSuspend(chosen.box, chosen.slot, chosen.personality)
+                    if (pk4 == null) {
+                        showNotice("Could not remove Pokémon from PC Box (slot changed).")
+                        return@launch
+                    }
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching { OnlineHubClient.gtsDeposit(playerId, trainerName, chosen, pk4) }.getOrDefault(false)
+                    }
+                    if (ok) {
+                        showNotice("Deposited ${chosen.nickname.ifBlank { speciesName(chosen.species) }} to GTS! Save in-game to keep changes.")
+                        refreshAll()
+                    } else {
+                        use.placeOnlinePcSuspend(pk4, chosen.box, chosen.slot)
+                        showNotice("GTS deposit failed — Pokémon safely returned to Box ${chosen.box + 1}.")
+                    }
+                }
+                is PcPickPurpose.WonderTrade -> {
+                    val pk4 = use.takeOnlinePcSuspend(chosen.box, chosen.slot, chosen.personality)
+                    if (pk4 == null) {
+                        showNotice("Could not remove Pokémon from PC Box.")
+                        return@launch
+                    }
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching { OnlineHubClient.wonderSubmit(playerId, trainerName, chosen, pk4) }.getOrNull()
+                    }
+                    if (res == null || !res.ok) {
+                        use.placeOnlinePcSuspend(pk4, chosen.box, chosen.slot)
+                        showNotice("Wonder Trade failed — Pokémon returned to Box ${chosen.box + 1}.")
+                    } else if (res.matched && res.receivedPk4 != null) {
+                        val placed = use.placeOnlinePcSuspend(res.receivedPk4, chosen.box, chosen.slot)
+                        if (placed != null) {
+                            showNotice("Wonder Trade matched! Received ${speciesName(res.species)} Lv.${res.level} from ${res.fromName} in Box ${placed.first + 1}!")
+                        } else {
+                            showNotice("Wonder Trade matched, but all PC Boxes are full!")
+                        }
+                        refreshAll()
+                    } else {
+                        showNotice("Sent to Wonder Trade pool! When matched, claim your new Pokémon in GTS -> INBOX.")
+                        refreshAll()
+                    }
+                }
+                is PcPickPurpose.GtsTrade -> {
+                    val listing = purpose.listing
+                    if (listing.wantSpecies > 0 && chosen.species != listing.wantSpecies) {
+                        showNotice("This listing wants ${speciesName(listing.wantSpecies)}.")
+                        return@launch
+                    }
+                    val pk4 = use.takeOnlinePcSuspend(chosen.box, chosen.slot, chosen.personality)
+                    if (pk4 == null) {
+                        showNotice("Could not remove Pokémon from PC Box.")
+                        return@launch
+                    }
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching { OnlineHubClient.gtsTrade(listing.id, playerId, trainerName, chosen, pk4) }.getOrNull()
+                    }
+                    if (res == null || !res.ok || res.receivedPk4 == null) {
+                        use.placeOnlinePcSuspend(pk4, chosen.box, chosen.slot)
+                        showNotice(res?.error ?: "GTS trade failed — Pokémon returned to Box ${chosen.box + 1}.")
+                    } else {
+                        val placed = use.placeOnlinePcSuspend(res.receivedPk4, chosen.box, chosen.slot)
+                        showNotice(
+                            if (placed != null) "Traded! Received ${speciesName(res.species)} from ${res.fromName} in Box ${placed.first + 1}! Save in-game."
+                            else "Trade succeeded, but PC Boxes are full!"
+                        )
+                        refreshAll()
+                    }
+                }
+                is PcPickPurpose.RoomOffer -> {
+                    myRoomOfferSlot = chosen
+                    val updated = withContext(Dispatchers.IO) {
+                        runCatching { OnlineHubClient.tradeOffer(purpose.code, playerId, chosen, chosen.pk4) }.getOrNull()
+                    }
+                    if (updated != null) {
+                        activeRoom = updated
+                        showNotice("Offered ${chosen.nickname.ifBlank { speciesName(chosen.species) }}! Hit CONFIRM when ready.")
+                    } else {
+                        showNotice("Could not post trade offer.")
+                    }
+                }
+            }
+        }
     }
 
     fun refreshAll() {
@@ -218,9 +352,48 @@ fun OnlineScreen(
         }
     }
 
-    // Back closes open trainer profile before leaving the tab
-    CompanionBackHandler(enabled = openProfile != null) {
-        openProfile = null
+    // Auto-complete Link Trade Room swap in live PC Box RAM once both trainers confirm
+    LaunchedEffect(activeRoom?.code, activeRoom?.status, activeRoom?.receivedPk4B64) {
+        val room = activeRoom ?: return@LaunchedEffect
+        val use = itemUse ?: return@LaunchedEffect
+        if (room.status == "COMPLETED" && room.code !in swappedRoomCodes && !room.receivedPk4B64.isNullOrBlank()) {
+            val received = OnlineHubClient.decodePk4(room.receivedPk4B64) ?: return@LaunchedEffect
+            val offered = myRoomOfferSlot
+            swappedRoomCodes = swappedRoomCodes + room.code
+            if (offered != null) {
+                use.takeOnlinePcSuspend(offered.box, offered.slot, offered.personality)
+            }
+            val placed = use.placeOnlinePcSuspend(received, offered?.box ?: -1, offered?.slot ?: -1)
+            myRoomOfferSlot = null
+            showNotice(
+                if (placed != null) "Link Trade complete! Received Pokémon placed in Box ${placed.first + 1}. Save in-game!"
+                else "Link Trade complete, but PC Boxes are full!"
+            )
+        }
+    }
+
+    // Back closes PC picker or open trainer profile before leaving the tab
+    CompanionBackHandler(enabled = pcPickPurpose != null || openProfile != null) {
+        if (pcPickPurpose != null) pcPickPurpose = null else openProfile = null
+    }
+
+    if (pcPickPurpose != null) {
+        PcBoxPickerView(
+            title = when (val p = pcPickPurpose!!) {
+                is PcPickPurpose.GtsDeposit -> "PICK MON TO DEPOSIT"
+                is PcPickPurpose.WonderTrade -> "PICK MON FOR WONDER TRADE"
+                is PcPickPurpose.GtsTrade -> "PICK MON TO TRADE"
+                is PcPickPurpose.RoomOffer -> "PICK MON TO OFFER (${p.code})"
+            },
+            slots = pcSlots,
+            loading = pcLoading,
+            m = m,
+            small = small,
+            onPick = { handlePcSlotPicked(it) },
+            onBack = { pcPickPurpose = null },
+            modifier = modifier,
+        )
+        return
     }
 
     if (openProfile != null) {
@@ -371,14 +544,55 @@ fun OnlineScreen(
             )
 
             OnlineSubTab.GTS -> GtsPane(
+                playerId = playerId,
                 listings = gtsListings,
                 inbox = inboxItems,
                 shinyOnly = gtsShinyOnly,
                 showInbox = showInbox,
                 loading = loading,
+                canPc = itemUse?.canOnlinePc() == true,
                 onToggleShiny = { gtsShinyOnly = !gtsShinyOnly },
                 onToggleInbox = { showInbox = !showInbox },
                 onRefresh = { refreshAll() },
+                onDeposit = { openPcPicker(PcPickPurpose.GtsDeposit) },
+                onWonderTrade = { openPcPicker(PcPickPurpose.WonderTrade) },
+                onTradeListing = { l -> openPcPicker(PcPickPurpose.GtsTrade(l)) },
+                onCancelListing = { l ->
+                    val use = itemUse ?: return@GtsPane
+                    scope.launch {
+                        val pk4 = withContext(Dispatchers.IO) {
+                            runCatching { OnlineHubClient.gtsCancel(l.id, playerId) }.getOrNull()
+                        }
+                        if (pk4 != null) {
+                            val placed = use.placeOnlinePcSuspend(pk4)
+                            showNotice(
+                                if (placed != null) "Cancelled listing — Pokémon returned to Box ${placed.first + 1}! Save in-game."
+                                else "Cancelled listing, but PC Boxes are full!"
+                            )
+                            refreshAll()
+                        } else {
+                            showNotice("Could not cancel GTS listing.")
+                        }
+                    }
+                },
+                onClaimInbox = { item ->
+                    val use = itemUse ?: return@GtsPane
+                    scope.launch {
+                        val pk4 = withContext(Dispatchers.IO) {
+                            runCatching { OnlineHubClient.claimInbox(item.id, playerId) }.getOrNull()
+                        }
+                        if (pk4 != null) {
+                            val placed = use.placeOnlinePcSuspend(pk4)
+                            showNotice(
+                                if (placed != null) "Claimed ${speciesName(item.species)} into Box ${placed.first + 1}, Slot ${placed.second + 1}! Save in-game."
+                                else "Claimed, but all PC Boxes are full!"
+                            )
+                            refreshAll()
+                        } else {
+                            showNotice("Could not claim inbox item.")
+                        }
+                    }
+                },
                 m = m,
                 small = small,
                 modifier = Modifier.fillMaxWidth().weight(1f),
@@ -414,11 +628,26 @@ fun OnlineScreen(
                         }
                     }
                 },
+                onOfferMon = { code -> openPcPicker(PcPickPurpose.RoomOffer(code)) },
+                onConfirm = { code ->
+                    scope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            runCatching { OnlineHubClient.tradeConfirm(code, playerId) }.getOrNull()
+                        }
+                        if (updated != null) {
+                            activeRoom = updated
+                            if (updated.status != "COMPLETED") showNotice("Confirmed! Waiting on partner to confirm...")
+                        } else {
+                            showNotice("Both trainers must offer a Pokémon first.")
+                        }
+                    }
+                },
                 onLeave = {
                     activeRoom?.let { r ->
                         scope.launch {
                             withContext(Dispatchers.IO) { runCatching { OnlineHubClient.tradeCancel(r.code, playerId) } }
                             activeRoom = null
+                            myRoomOfferSlot = null
                         }
                     }
                 },
@@ -620,14 +849,21 @@ private fun LobbyPane(
 
 @Composable
 private fun GtsPane(
+    playerId: String,
     listings: List<HubGtsListing>,
     inbox: List<HubInboxItem>,
     shinyOnly: Boolean,
     showInbox: Boolean,
     loading: Boolean,
+    canPc: Boolean,
     onToggleShiny: () -> Unit,
     onToggleInbox: () -> Unit,
     onRefresh: () -> Unit,
+    onDeposit: () -> Unit,
+    onWonderTrade: () -> Unit,
+    onTradeListing: (HubGtsListing) -> Unit,
+    onCancelListing: (HubGtsListing) -> Unit,
+    onClaimInbox: (HubInboxItem) -> Unit,
     m: GbaTextMetrics,
     small: GbaTextMetrics,
     modifier: Modifier = Modifier,
@@ -637,20 +873,25 @@ private fun GtsPane(
         Column(Modifier.fillMaxSize().padding(u * 4)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
                 OptionButton(
-                    if (shinyOnly) "SHINY ONLY" else "ALL MONS",
+                    if (shinyOnly) "SHINY" else "ALL",
                     small,
                     emphasis = shinyOnly,
                     modifier = Modifier.weight(1f),
                     onClick = onToggleShiny,
                 )
                 OptionButton(
-                    if (showInbox) "BACK TO GTS" else "INBOX (${inbox.size})",
+                    if (showInbox) "GTS" else "INBOX (${inbox.size})",
                     small,
                     emphasis = showInbox || inbox.isNotEmpty(),
                     modifier = Modifier.weight(1f),
                     onClick = onToggleInbox,
                 )
-                OptionButton("REFRESH", small, onClick = onRefresh)
+                if (canPc) {
+                    OptionButton("DEPOSIT", small, emphasis = true, modifier = Modifier.weight(1f), onClick = onDeposit)
+                    OptionButton("WONDER", small, modifier = Modifier.weight(1f), onClick = onWonderTrade)
+                } else {
+                    OptionButton("REFRESH", small, onClick = onRefresh)
+                }
             }
             Spacer(Modifier.height(u * 3))
 
@@ -675,21 +916,27 @@ private fun GtsPane(
                                     GbaText("$sp$star  Lv.${item.level}", OptionColors.label, OptionColors.labelShadow, small)
                                     GbaText("${item.source} from ${item.fromName}", OptionColors.muted, OptionColors.mutedShadow, small)
                                 }
+                                if (canPc) {
+                                    OptionButton("CLAIM", small, emphasis = true, onClick = { onClaimInbox(item) })
+                                }
                             }
                         }
                     }
                 }
             } else {
-                GbaText(
-                    if (loading) "LOADING GTS..." else "LIVE GTS LISTINGS (${listings.size})",
-                    OptionColors.muted,
-                    OptionColors.mutedShadow,
-                    small,
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    GbaText(
+                        if (loading) "LOADING GTS..." else "LIVE GTS LISTINGS (${listings.size})",
+                        OptionColors.muted,
+                        OptionColors.mutedShadow,
+                        small,
+                    )
+                    GbaText("REFRESH", OptionColors.value, OptionColors.valueShadow, small, Modifier.clickable { onRefresh() })
+                }
                 Spacer(Modifier.height(u * 2))
                 if (listings.isEmpty() && !loading) {
                     GbaText(
-                        "No open GTS listings right now. Check back soon or deposit from your PC Box!",
+                        "No open GTS listings right now. Tap DEPOSIT to list a PC Box Pokémon or WONDER for Wonder Trade!",
                         OptionColors.muted,
                         OptionColors.mutedShadow,
                         small,
@@ -702,19 +949,27 @@ private fun GtsPane(
                             val sp = l.nickname.ifBlank { speciesName(l.species) }
                             val star = if (l.shiny) " ★" else ""
                             val want = if (l.wantSpecies > 0) "${speciesName(l.wantSpecies)} Lv.${l.wantMinLevel}-${l.wantMaxLevel}" else "Any Pokémon"
-                            Column(
+                            val isMine = l.sellerId == playerId
+                            Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
                                     .padding(vertical = u * 3),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    GbaText("$sp$star  Lv.${l.level}", OptionColors.label, OptionColors.labelShadow, small)
-                                    GbaText("OT: ${l.sellerName}", OptionColors.value, OptionColors.valueShadow, small)
+                                Column(Modifier.weight(1f)) {
+                                    GbaText("$sp$star  Lv.${l.level} · ${l.sellerName}", OptionColors.label, OptionColors.labelShadow, small)
+                                    GbaText("Wants: $want", OptionColors.muted, OptionColors.mutedShadow, small)
+                                    if (l.note.isNotBlank()) {
+                                        GbaText("\"${l.note}\"", OptionColors.muted, OptionColors.mutedShadow, small, maxLines = 1)
+                                    }
                                 }
-                                GbaText("Wants: $want", OptionColors.muted, OptionColors.mutedShadow, small)
-                                if (l.note.isNotBlank()) {
-                                    GbaText("\"${l.note}\"", OptionColors.muted, OptionColors.mutedShadow, small, maxLines = 1)
+                                if (canPc) {
+                                    if (isMine) {
+                                        OptionButton("CANCEL", small, onClick = { onCancelListing(l) })
+                                    } else {
+                                        OptionButton("TRADE", small, emphasis = true, onClick = { onTradeListing(l) })
+                                    }
                                 }
                             }
                         }
@@ -733,6 +988,8 @@ private fun TradeRoomPane(
     onCodeInputChange: (String) -> Unit,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
+    onOfferMon: (String) -> Unit,
+    onConfirm: (String) -> Unit,
     onLeave: () -> Unit,
     m: GbaTextMetrics,
     small: GbaTextMetrics,
@@ -800,6 +1057,15 @@ private fun TradeRoomPane(
                     OptionColors.mutedShadow,
                     small,
                 )
+                if (room.status == "WAITING" || room.status == "OPEN") {
+                    Spacer(Modifier.height(u * 3))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 3)) {
+                        OptionButton("OFFER MON", small, modifier = Modifier.weight(1f), onClick = { onOfferMon(room.code) })
+                        if (room.hostOffer != null && room.guestOffer != null) {
+                            OptionButton("CONFIRM TRADE", small, emphasis = true, modifier = Modifier.weight(1f), onClick = { onConfirm(room.code) })
+                        }
+                    }
+                }
             }
         }
     }
@@ -1022,4 +1288,59 @@ private fun TeamSummaryRow(team: List<HubMonSummary>, small: GbaTextMetrics, u: 
         "${mon.name}$star Lv.${mon.level}"
     }
     GbaText(line, OptionColors.muted, OptionColors.mutedShadow, small, Modifier.padding(top = u), maxLines = 3)
+}
+
+@Composable
+private fun PcBoxPickerView(
+    title: String,
+    slots: List<Gen4PcSlot>,
+    loading: Boolean,
+    m: GbaTextMetrics,
+    small: GbaTextMetrics,
+    onPick: (Gen4PcSlot) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val u = m.u
+    Column(modifier.fillMaxSize()) {
+        OptionTitleWindow(title = title, m = m, trailing = "${slots.size} IN PC")
+        Spacer(Modifier.height(u * 3))
+        OptionButton("BACK", small, onClick = onBack)
+        Spacer(Modifier.height(u * 3))
+        OptionListWindow(m, Modifier.fillMaxWidth().weight(1f)) {
+            if (loading) {
+                GbaText("Reading PC Boxes...", OptionColors.muted, OptionColors.mutedShadow, small, Modifier.padding(u * 6))
+            } else if (slots.isEmpty()) {
+                GbaText(
+                    "No Pokémon found in your PC Boxes. Deposit a Pokémon into your PC first!",
+                    OptionColors.muted,
+                    OptionColors.mutedShadow,
+                    small,
+                    Modifier.padding(u * 6),
+                    maxLines = 3,
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxSize().padding(u * 4)) {
+                    items(slots, key = { "${it.box}_${it.slot}_${it.personality}" }) { mon ->
+                        val name = mon.nickname.ifBlank { speciesName(mon.species) }
+                        val star = if (mon.shiny) " ★" else ""
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(mon) }
+                                .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
+                                .padding(vertical = u * 3, horizontal = u * 2),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                GbaText("$name$star  Lv.${mon.level}", OptionColors.label, OptionColors.labelShadow, small)
+                                GbaText("Box ${mon.box + 1} · Slot ${mon.slot + 1}", OptionColors.muted, OptionColors.mutedShadow, small)
+                            }
+                            OptionButton("PICK", small, emphasis = true, onClick = { onPick(mon) })
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
