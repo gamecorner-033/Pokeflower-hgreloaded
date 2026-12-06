@@ -39,6 +39,7 @@ enum pd_tab {
     PD_TAB_BOXES,
     PD_TAB_NUZLOCKE,
     PD_TAB_ACHIEVEMENTS,
+    PD_TAB_ONLINE,
     PD_TAB_COUNT,
 };
 

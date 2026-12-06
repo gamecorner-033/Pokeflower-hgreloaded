@@ -26,19 +26,20 @@ static void cycle_button(struct pd_settings* s, int row);
 // left off it, and the gear at the end. Which tabs may sit on it, in the bar's order.
 const enum pd_tab UI_BAR_CHOICE[UI_BAR_CHOICES] = {
     PD_TAB_PARTY, PD_TAB_DEX, PD_TAB_MAP, PD_TAB_BAG, PD_TAB_BOXES, PD_TAB_GUIDE, PD_TAB_NUZLOCKE, PD_TAB_CARD,
-    PD_TAB_STATES, PD_TAB_ACHIEVEMENTS,
+    PD_TAB_STATES, PD_TAB_ACHIEVEMENTS, PD_TAB_ONLINE,
 };
 static const char* const TAB_LABELS[PD_TAB_COUNT] = {
     [PD_TAB_PARTY] = "PARTY", [PD_TAB_BAG] = "BAG", [PD_TAB_MAP] = "MAP", [PD_TAB_GUIDE] = "GUIDE",
     [PD_TAB_DEX] = "DEX", [PD_TAB_BATTLE] = "BATTLE", [PD_TAB_SETTINGS] = "", [PD_TAB_CARD] = "CARD",
     [PD_TAB_STATES] = "STATES", [PD_TAB_BOXES] = "BOXES", [PD_TAB_NUZLOCKE] = "NUZLOCKE",
-    [PD_TAB_ACHIEVEMENTS] = "CHEEVOS",
+    [PD_TAB_ACHIEVEMENTS] = "CHEEVOS", [PD_TAB_ONLINE] = "ONLINE",
 };
 
 const char* ui_tab_label(enum pd_tab t) { return t < PD_TAB_COUNT ? pd_tr(TAB_LABELS[t]) : ""; }
 
 const struct pd_art* ui_tab_art(enum pd_tab t) {
-    for (int i = 0; i < UI_BAR_CHOICES; i++)
+    if (t == PD_TAB_ONLINE) return &PD_TAB_ART[2];
+    for (int i = 0; i < UI_BAR_CHOICES && i < 10; i++)
         if (UI_BAR_CHOICE[i] == t) return &PD_TAB_ART[i];
     return NULL;
 }
@@ -56,6 +57,12 @@ bool ui_tab_available(const struct pd_ui* ui, const struct pd_game* g, enum pd_t
     case PD_TAB_BOXES: return ui->boxes != NULL;
     case PD_TAB_NUZLOCKE: return ui->nuzlockeAvailable; // the host's tracker follows this game (always under MORE)
     case PD_TAB_ACHIEVEMENTS: return false; // not ported yet
+    case PD_TAB_ONLINE:
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
+        return true;
+#else
+        return false;
+#endif
     default: return true;
     }
 }
@@ -485,6 +492,8 @@ void pd_ui_draw(struct pd_ui* ui, struct pd_canvas* c, const struct pd_game* g,
         ui_card_tab(ui, c, g, s);
     } else if (ui->tab == PD_TAB_STATES) {
         ui_states_tab(ui, c, host);
+    } else if (ui->tab == PD_TAB_ONLINE) {
+        ui_online_tab(ui, c);
     } else if (ui->tab == PD_TAB_NUZLOCKE) {
         ui_nuzlocke_tab(ui, c, g, host);
     } else if (ui->tab == PD_TAB_BOXES) {
@@ -551,7 +560,7 @@ static void act(struct pd_ui* ui, int id) {
     ui->settingsRail = -1;
     if (ui_map_act(ui, id) || ui_dex_act(ui, id) || ui_nuzlocke_act(ui, id) || ui_guide_act(ui, id) || ui_battle_act(ui, id) || ui_card_act(ui, id) ||
         ui_battle_controls_act(ui, id, ui->drawn) || ui_states_act(ui, id) || ui_boxes_act(ui, id, ui->drawn) ||
-        ui_bag_act(ui, id, ui->drawn)) {
+        ui_bag_act(ui, id, ui->drawn) || ui_online_act(ui, id)) {
         return;
     }
     // MORE is a page under the tab bar: a chip leaves it.

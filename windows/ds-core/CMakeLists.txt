@@ -102,6 +102,7 @@ set_target_properties(pokedaisy_ds_libretro PROPERTIES PREFIX "" OUTPUT_NAME "po
 if(WIN32)
     # android/log.h and the Windows stand-ins for the POSIX calls the app's engine sources use.
     target_include_directories(pokedaisy_ds_libretro PRIVATE ${ROOT}/windows/include)
+    target_link_libraries(pokedaisy_ds_libretro PRIVATE ws2_32)
 endif()
 if(MINGW)
     # The app's engine sources are POSIX-flavoured (localtime_r, ...): windows/include's shims, as the DSperate core gets.

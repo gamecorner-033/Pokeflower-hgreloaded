@@ -61,6 +61,10 @@ enum {
     HIT_SUMMARY_SWITCH = 6184,
     HIT_SWITCH_CANCEL = 6185,
     HIT_SUMMARY_EVOLVE = 6186,
+    HIT_ONLINE_SUB = 6200,     // + 0..2 (LOBBY, GTS, BOARD)
+    HIT_ONLINE_REFRESH = 6210,
+    HIT_ONLINE_SORT = 6212,    // + 0..3 (BADGES, WINS, DEX, TIME)
+    HIT_ONLINE_CHAT = 6220,    // + 0..2 quick chat presets
     HIT_YES = 800,
     HIT_NO = 801,
     HIT_SCRIM = 802,
@@ -176,7 +180,7 @@ int ui_settings_follow(int scroll, int y, int height);
 void ui_settings_group(struct pd_ui* ui, int i);
 
 // The tabs TAB BAR offers, in the bar's order.
-#define UI_BAR_CHOICES 10
+#define UI_BAR_CHOICES 11
 extern const enum pd_tab UI_BAR_CHOICE[UI_BAR_CHOICES];
 const char* ui_tab_label(enum pd_tab t);
 
@@ -229,6 +233,8 @@ void ui_guide_tab(struct pd_ui* ui, struct pd_canvas* c, const struct pd_game* g
 void ui_dex_tab(struct pd_ui* ui, struct pd_canvas* c, const struct pd_game* g, const struct pd_snapshot* s);
 void ui_states_tab(struct pd_ui* ui, struct pd_canvas* c, const struct pd_host_info* host);
 bool ui_states_act(struct pd_ui* ui, int id);
+void ui_online_tab(struct pd_ui* ui, struct pd_canvas* c);
+bool ui_online_act(struct pd_ui* ui, int id);
 void ui_boxes_tab(struct pd_ui* ui, struct pd_canvas* c, const struct pd_game* g, const struct pd_snapshot* s);
 bool ui_boxes_act(struct pd_ui* ui, int id, const struct pd_snapshot* s);
 void ui_boxes_overlay(struct pd_ui* ui, struct pd_canvas* c);

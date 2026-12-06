@@ -22,8 +22,9 @@ extern "C" {
 #include "pd_tables.h"
 #include "pd_ui_internal.h" // the shared hit ids (HIT_OPTION)
 }
+extern "C" void ui_online_tab(struct pd_ui* ui, struct pd_canvas* c);
 namespace {
-constexpr int dsTabs=(1<<PD_TAB_PARTY)|(1<<PD_TAB_BAG)|(1<<PD_TAB_MAP)|(1<<PD_TAB_GUIDE)|(1<<PD_TAB_DEX);
+constexpr int dsTabs=(1<<PD_TAB_PARTY)|(1<<PD_TAB_BAG)|(1<<PD_TAB_MAP)|(1<<PD_TAB_GUIDE)|(1<<PD_TAB_DEX)|(1<<PD_TAB_ONLINE);
 using Companion=DsCompanionUi;
 // The band a row opens, as the app's SETTINGS has them. SCREEN is the DS layout and its ASPECT / ZOOM; COMPANION starts at
 // the HUD and covers its buttons, tabs and looks; GAMEPLAY starts at AUTO BATTLES.
@@ -302,6 +303,7 @@ const std::vector<int>* DsCompanionUi::dex_order() const{
 
 void DsCompanionUi::draw_body(pd_ui* u,pd_canvas* c){
   if(u->tab==PD_TAB_SETTINGS){draw_settings(c);return;}
+  if(u->tab==PD_TAB_ONLINE){ui_online_tab(u,c);return;}
   if(!supported || !snapshot->valid){
     pd_title_box(c,4,4,c->w-8,24,PD_TITLE_FILL);
     pd_text(c,12,9,supported?"WAITING FOR SAVE DATA":"COMPANION UNAVAILABLE FOR THIS ROM",PD_TITLE_TEXT,PD_TITLE_SHADOW);return;
