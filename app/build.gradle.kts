@@ -78,8 +78,11 @@ android {
         targetSdk = 34
         // Bump both for every GitHub release: the updater compares versionName
         // against the release tag (v<versionName>), Android needs versionCode to grow.
-        versionCode = 33
-        versionName = "1.7.0-pokeflower.5"
+        // In GitHub Actions tag builds (v1.7.0-pokeflower.N), auto-derive both from the tag.
+        val ciTag = System.getenv("GITHUB_REF_NAME")?.takeIf { it.startsWith("v") }?.removePrefix("v")
+        val pfNum = ciTag?.substringAfterLast("pokeflower.", "")?.toIntOrNull()
+        versionCode = if (pfNum != null) 28 + pfNum else 36
+        versionName = ciTag ?: "1.7.0-pokeflower.8"
         // Whether this build can send crash reports at all (CrashReports.available).
         buildConfigField("boolean", "CRASHLYTICS", crashlytics.toString())
         buildConfigField("String", "SCREENSCRAPER_DEV_ID", "\"${buildSecret("screenscraper.devId", "SCREENSCRAPER_DEV_ID")}\"")

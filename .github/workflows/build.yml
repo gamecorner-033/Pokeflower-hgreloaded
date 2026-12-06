@@ -54,9 +54,27 @@ jobs:
           ./gradlew :shared:testDebugUnitTest -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false --stacktrace
           ./gradlew :app:testDebugUnitTest --tests "com.pokedaisy.app.AppUpdaterTest" --tests "com.pokedaisy.app.GameTitlesTest" -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false --stacktrace
       - name: Build release APK
+        env:
+          POKEFLOWER_KEYSTORE_B64: ${{ secrets.POKEFLOWER_KEYSTORE_B64 }}
+          POKEFLOWER_KEYSTORE_PASSWORD: ${{ secrets.POKEFLOWER_KEYSTORE_PASSWORD }}
+          POKEFLOWER_KEY_ALIAS: ${{ secrets.POKEFLOWER_KEY_ALIAS }}
+          POKEFLOWER_KEY_PASSWORD: ${{ secrets.POKEFLOWER_KEY_PASSWORD }}
         run: |
+          if [ -n "$POKEFLOWER_KEYSTORE_B64" ]; then
+            echo "$POKEFLOWER_KEYSTORE_B64" | base64 -d > app/pokeflower-release.jks
+            cat > keystore.properties <<EOF
+          storeFile=pokeflower-release.jks
+          storePassword=$POKEFLOWER_KEYSTORE_PASSWORD
+          keyAlias=$POKEFLOWER_KEY_ALIAS
+          keyPassword=$POKEFLOWER_KEY_PASSWORD
+          EOF
+          fi
           ./gradlew :app:assembleRelease -Ppokedaisy.n3ds=false -Ppokedaisy.n3dsDownload=false -Ppokedaisy.armv7=true --stacktrace
-          version="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(sed -n 's/^ *versionName =.*"\(.*\)"/\1/p' app/build.gradle.kts)"
+          fi
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/PokeFlower-${version}.apk"
           unzip -Z1 "dist/PokeFlower-${version}.apk" | grep -E '^lib/.*/libpokedaisy\.so$'
@@ -123,8 +141,14 @@ jobs:
           (cd iosApp && "$XCODEGEN")
       - name: Build unsigned iOS IPA
         run: |
-          version="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
-          build_num="$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' app/build.gradle.kts)"
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            pf_num="${version##*pokeflower.}"
+            build_num=$((28 + pf_num))
+          else
+            version="$(sed -n 's/^ *versionName =.*"\(.*\)"/\1/p' app/build.gradle.kts)"
+            build_num="$(sed -n 's/^ *versionCode =.*else \([0-9]*\)/\1/p' app/build.gradle.kts)"
+          fi
           ios_ver="${version%%-*}"
           scripts/ci/ios_release.sh "$ios_ver" "$build_num" dist-ios "PokeFlower-${version}.ipa" "v${version}"
       - uses: actions/upload-artifact@v4

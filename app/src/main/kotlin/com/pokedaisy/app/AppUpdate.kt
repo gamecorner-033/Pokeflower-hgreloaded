@@ -68,7 +68,7 @@ class AppUpdateFlow(private val activity: ComponentActivity) {
                     error = null
                     release = found
                 } else if (manual) {
-                    Toast.makeText(activity, tr("PokéDaisy {0} is the newest version", BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "PokeFlower ${BuildConfig.VERSION_NAME} is the newest version", Toast.LENGTH_SHORT).show()
                 }
             }
         }, "pokedaisy-update-check").apply { isDaemon = true; start() }
@@ -101,7 +101,7 @@ class AppUpdateFlow(private val activity: ComponentActivity) {
                     !ok -> error = tr("THE DOWNLOAD FAILED - CHECK THE CONNECTION AND TRY AGAIN")
                     !isOurUpdate(apk) -> {
                         apk.delete()
-                        error = tr("THE DOWNLOAD ISN'T A POKéDAISY UPDATE - NOT INSTALLED")
+                        error = "THE DOWNLOAD ISN'T A POKEFLOWER UPDATE - NOT INSTALLED"
                     }
                     else -> install(apk)
                 }
@@ -165,7 +165,7 @@ class AppUpdateFlow(private val activity: ComponentActivity) {
             }.isSuccess
             if (opened) {
                 pendingApk = apk
-                Toast.makeText(activity, tr("Allow PokéDaisy to install apps, then come back"), Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "Allow PokeFlower to install apps, then come back", Toast.LENGTH_LONG).show()
                 return
             }
             // A device without that page (it failed silently once, leaving UPDATE to download again and again):
@@ -174,7 +174,7 @@ class AppUpdateFlow(private val activity: ComponentActivity) {
         launchInstaller(apk)
     }
 
-    private fun apkName(r: AppUpdater.Release) = "PokeDaisy-${r.version}.apk"
+    private fun apkName(r: AppUpdater.Release) = "PokeFlower-${r.version}.apk"
 
     private fun launchInstaller(apk: File) {
         val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
