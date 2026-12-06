@@ -31,6 +31,7 @@ endif()
 
 include("${MELONDS_DIR}/../patches/apply_melonds_patch.cmake")
 add_subdirectory("${MELONDS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/melonds" EXCLUDE_FROM_ALL)
+add_subdirectory("${MELONDS_DIR}/src/net/libslirp" "${CMAKE_CURRENT_BINARY_DIR}/slirp" EXCLUDE_FROM_ALL)
 
 if(PK_NDS_GL)
     target_sources(core PRIVATE
@@ -61,13 +62,18 @@ if(PK_NDS_GL)
 endif()
 list(TRANSFORM PK_NDS_SOURCES PREPEND "${PK_NDS_DIR}/")
 
-add_library(pk_nds STATIC ${PK_NDS_SOURCES})
+add_library(pk_nds STATIC
+    ${PK_NDS_SOURCES}
+    "${MELONDS_DIR}/src/net/Net.cpp"
+    "${MELONDS_DIR}/src/net/Net_Slirp.cpp"
+    "${MELONDS_DIR}/src/net/PacketDispatcher.cpp")
 set_target_properties(pk_nds PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
     POSITION_INDEPENDENT_CODE ON)
-target_include_directories(pk_nds PUBLIC "${PK_NDS_DIR}")
-target_link_libraries(pk_nds PUBLIC core)
+target_include_directories(pk_nds PUBLIC "${PK_NDS_DIR}" PRIVATE "${MELONDS_DIR}/src/net")
+target_compile_definitions(pk_nds PRIVATE PK_NDS_SLIRP=1)
+target_link_libraries(pk_nds PUBLIC core PRIVATE slirp)
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" OR CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
     target_compile_definitions(pk_nds PRIVATE ARCHITECTURE_ARM64=1)

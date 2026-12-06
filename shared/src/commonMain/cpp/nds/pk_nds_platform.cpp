@@ -9,6 +9,11 @@
 
 #include <Platform.h>
 #include <SPI_Firmware.h>
+#ifdef PK_NDS_SLIRP
+#include <Net.h>
+#include <Net_Slirp.h>
+#include <memory>
+#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -212,8 +217,40 @@ int MP_SendReply(u8*, int, u64, u16, void*) { return 0; }
 int MP_SendAck(u8*, int, u64, void*) { return 0; }
 int MP_RecvHostPacket(u8*, u64*, void*) { return 0; }
 u16 MP_RecvReplies(u8*, u64, u16, void*) { return 0; }
+#ifdef PK_NDS_SLIRP
+namespace {
+std::mutex g_netMutex;
+std::unique_ptr<melonDS::Net> g_net;
+
+melonDS::Net& ensureNetLocked()
+{
+    if (!g_net) {
+        g_net = std::make_unique<melonDS::Net>();
+        auto* raw = g_net.get();
+        g_net->SetDriver(std::make_unique<melonDS::Net_Slirp>(
+            [raw](const u8* buf, int len) { raw->RXEnqueue(buf, len); }
+        ));
+        g_net->RegisterInstance(0);
+    }
+    return *g_net;
+}
+} // namespace
+
+int Net_SendPacket(u8* data, int len, void*)
+{
+    std::lock_guard<std::mutex> lock(g_netMutex);
+    return ensureNetLocked().SendPacket(data, len, 0);
+}
+
+int Net_RecvPacket(u8* data, void*)
+{
+    std::lock_guard<std::mutex> lock(g_netMutex);
+    return ensureNetLocked().RecvPacket(data, 0);
+}
+#else
 int Net_SendPacket(u8*, int, void*) { return 0; }
 int Net_RecvPacket(u8*, void*) { return 0; }
+#endif
 void Camera_Start(int, void*) {}
 void Camera_Stop(int, void*) {}
 void Camera_CaptureFrame(int, u32*, int, int, bool, void*) {}
