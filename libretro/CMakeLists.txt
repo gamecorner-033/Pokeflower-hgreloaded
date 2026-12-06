@@ -36,6 +36,9 @@ set_source_files_properties(${APP}/pk_wide_gb.c PROPERTIES COMPILE_DEFINITIONS P
 set_target_properties(pokedaisy_gbc_libretro PROPERTIES PREFIX "" COMPILE_DEFINITIONS "${MGBA_DEFS};${MGBA_DIR_DEFS};_GNU_SOURCE")
 target_include_directories(pokedaisy_gbc_libretro PRIVATE ${MGBA_INC} ${MGBA}/include ${CMAKE_CURRENT_BINARY_DIR}/mgba/include ${MGBA}/src/platform/libretro ${MGBA}/src ../3ds/core ../linux ${APP})
 target_link_libraries(pokedaisy_gbc_libretro PRIVATE m)
+if(WIN32)
+  target_link_libraries(pokedaisy_gbc_libretro PRIVATE ws2_32)
+endif()
 # Only retro_* leaves the object: a second mGBA is resident beside the stock core (ADR-0006).
 # An ELF version script is Linux's: a Windows .dll exports the retro_* entry points by itself, and a macOS build (for
 # looking at the companion on a Mac: linux/README.md's previews) links without one.

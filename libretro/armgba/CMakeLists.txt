@@ -81,6 +81,7 @@ target_include_directories(pokedaisy_gba_libretro PRIVATE
 find_package(Threads REQUIRED)
 target_link_libraries(pokedaisy_gba_libretro PRIVATE armgba retro-archive Threads::Threads ${PD_ZLIB} m)
 if(WIN32)
+  target_link_libraries(pokedaisy_gba_libretro PRIVATE ws2_32)
   target_include_directories(pokedaisy_gba_libretro PRIVATE ${PD_WIN_COMPAT})
   target_compile_options(pokedaisy_gba_libretro PRIVATE -include ${PD_WIN_COMPAT}/pd_win_compat.h)
 endif()
