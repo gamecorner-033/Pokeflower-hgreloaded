@@ -34,10 +34,11 @@ public:
 
     void reset()
     {
-        bgmChMask_ = 0;
         bgmSadCount_ = 0;
         bgmSadNext_ = 0;
         for (int i = 0; i < 16; i++) {
+            bgmChAge_[i] = 255;
+            bgmChFmt_[i] = 0;
             prevKeyOn_[i] = false;
             prevSrc_[i] = 0;
             prevPos_[i] = 0;
@@ -45,18 +46,21 @@ public:
         for (auto& v : voices_) v.active = false;
     }
 
-    // Called on each 1x music.nds frame to learn which channels and wave source addresses belong to BGM.
+    // Called on each 1x music.nds frame to learn which wave source addresses and active PSG channels belong to BGM.
     void observeMusic(const PkNdsSfxChannel ch[16])
     {
         for (int i = 0; i < 16; i++) {
+            if (bgmChAge_[i] < 255) bgmChAge_[i]++;
             if (!ch[i].keyOn) continue;
-            bgmChMask_ |= (uint16_t) (1u << i);
             const uint32_t fmt = (ch[i].cnt >> 29) & 3u;
+            bgmChAge_[i] = 0;
+            bgmChFmt_[i] = (uint8_t) fmt;
             if (fmt <= 2u && ch[i].src != 0) recordBgmSad(ch[i].src);
         }
     }
 
-    // Called on each live game frame while STEADY music is active to capture newly triggered SFX / battle cries.
+    // Called on each live game frame while STEADY music is active to capture newly triggered SFX / battle cries
+    // and track dynamic pitch/volume/pan envelopes (e.g. battle cries and move effects).
     void observeLive(const PkNdsSfxChannel ch[16], const uint8_t* mainRam, uint32_t mainRamMask)
     {
         if (!mainRam || mainRamMask == 0) return;
@@ -84,21 +88,41 @@ public:
             prevSrc_[i] = c.src;
             prevPos_[i] = c.pos;
 
-            if (!retriggered) continue;
-            if (c.volume == 0) continue;
+            if (!retriggered) {
+                // Continuously update pitch, volume, pan, duty (and streaming ring buffers) on active SFX/cry voices.
+                if (c.keyOn) {
+                    for (auto& v : voices_) {
+                        if (!v.active || v.releasing || v.liveCh != i) continue;
+                        if (v.format != fmt) continue;
+                        v.volume = (uint8_t) ((c.volume == 127) ? 128 : c.volume);
+                        v.volShift = c.volShift & 3u;
+                        v.pan = (uint8_t) ((c.pan == 127) ? 128 : c.pan);
+                        v.duty = (c.cnt >> 24) & 7u;
+                        const uint32_t period = std::max<uint32_t>(1u, 0x10000u - c.timerReload);
+                        v.sampleRateHz = SPU_TIMER_CLOCK_HZ / (double) period;
+                        // Keep double-buffered looping cry/SFX RAM fresh while live ARM7 streams new chunks.
+                        if (v.format <= 2u && v.repeat == 1u && c.src == v.srcAddr && !v.data.empty()) {
+                            const uint32_t n = (uint32_t) v.data.size();
+                            for (uint32_t k = 0; k < n; k++) {
+                                v.data[k] = mainRam[(c.src + k) & mainRamMask];
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
 
-            // Filter out BGM channels: a channel is SFX/Cry if it is not in music.nds's BGM channel mask,
-            // OR if it is a one-shot PCM/ADPCM sample (e.g. Pokemon cry / hit SFX) whose wave address is not in BGM.
-            const bool chInBgm = (bgmChMask_ & (1u << i)) != 0;
-            const bool sadInBgm = (fmt <= 2u) && isBgmSad(c.src);
-            if (sadInBgm) continue;
-            if (chInBgm && !(repeat == 2u && fmt <= 2u)) continue;
-
+            // Filter out BGM:
+            // - For PCM/ADPCM (fmt <= 2): wave source address (c.src) uniquely separates BGM instruments from SFX/cries.
+            //   Capture both one-shot (repeat==2) and looping (repeat==1, cries/beams/effects) on any channel 0..15!
+            // - For PSG/Noise (fmt == 3, ch 8..15): capture unless music.nds is actively using PSG/Noise on this channel.
             if (fmt <= 2u) {
+                if (isBgmSad(c.src)) continue;
                 if ((c.src & 0xFF000000u) != 0x02000000u) continue;
                 if (c.len == 0 && c.loop == 0) continue;
-            } else if (i < 8) {
-                continue;   // PSG/Noise only valid on channels 8-15
+            } else {
+                if (i < 8) continue;   // PSG/Noise only valid on channels 8-15
+                if (bgmChAge_[i] <= 4 && bgmChFmt_[i] == 3u) continue;
             }
 
             spawnVoice(i, c, mainRam, mainRamMask);
@@ -156,6 +180,7 @@ private:
         uint32_t format = 0;   // 0 PCM8, 1 PCM16, 2 IMA-ADPCM, 3 PSG/Noise
         uint32_t repeat = 2;   // 1 loop, 2 one-shot
         uint32_t duty = 0;
+        uint32_t srcAddr = 0;
         uint32_t loopBytes = 0;
         uint32_t totalBytes = 0;
         uint8_t volume = 0;
@@ -194,8 +219,8 @@ private:
             if (bgmSads_[i] == sad) return;
         }
         bgmSads_[bgmSadNext_] = sad;
-        bgmSadNext_ = (bgmSadNext_ + 1) & 63;
-        if (bgmSadCount_ < 64) bgmSadCount_++;
+        bgmSadNext_ = (bgmSadNext_ + 1) & 127;
+        if (bgmSadCount_ < 128) bgmSadCount_++;
     }
 
     bool isBgmSad(uint32_t sad) const
@@ -229,6 +254,7 @@ private:
         v.format = (c.cnt >> 29) & 3u;
         v.repeat = (c.cnt >> 27) & 3u;
         v.duty = (c.cnt >> 24) & 7u;
+        v.srcAddr = c.src;
         v.volume = (uint8_t) ((c.volume == 127) ? 128 : c.volume);
         v.volShift = c.volShift & 3u;
         v.pan = (uint8_t) ((c.pan == 127) ? 128 : c.pan);
@@ -341,8 +367,9 @@ private:
         }
     }
 
-    uint16_t bgmChMask_ = 0;
-    uint32_t bgmSads_[64] = {};
+    uint8_t bgmChAge_[16] = {};
+    uint8_t bgmChFmt_[16] = {};
+    uint32_t bgmSads_[128] = {};
     int bgmSadCount_ = 0;
     int bgmSadNext_ = 0;
     bool prevKeyOn_[16] = {};
