@@ -1273,7 +1273,7 @@ internal fun companionTabLabel(id: String): String = when (id) {
     "MISSIONS" -> if (activeGame == GameKind.ODYSSEY || activeGame == GameKind.RHYTHM) tr("QUESTS") else tr("MISSIONS")
     "CARD" -> tr("CARD")
     "BOXES" -> tr("BOXES")
-    "ONLINE" -> tr("ONLINE")
+    "ONLINE" -> "ONLINE"
     "STATES" -> tr("STATES")
     "BATTLE" -> tr("BATTLE")
     "SETTINGS" -> tr("SETTINGS")

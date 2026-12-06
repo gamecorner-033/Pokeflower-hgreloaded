@@ -55,7 +55,6 @@ import com.pokedaisy.app.companion.data.SnapshotView
 import com.pokedaisy.app.companion.data.hasData
 import com.pokedaisy.app.companion.data.isDsGame
 import com.pokedaisy.app.companion.data.speciesName
-import com.pokedaisy.app.companion.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -421,7 +420,7 @@ fun OnlineScreen(
     Column(modifier.fillMaxSize()) {
         val onlineStr = health?.let { "${it.onlineCount} ONLINE" } ?: if (offlineError != null) "OFFLINE" else "..."
         OptionTitleWindow(
-            title = tr("ONLINE HUB"),
+            title = "ONLINE HUB",
             m = m,
             trailing = onlineStr,
         )
