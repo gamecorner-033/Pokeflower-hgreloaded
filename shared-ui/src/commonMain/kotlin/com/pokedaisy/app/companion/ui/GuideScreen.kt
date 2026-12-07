@@ -35,6 +35,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.pokedaisy.app.companion.data.DexDetails
+import com.pokedaisy.app.companion.data.EvoReq
+import com.pokedaisy.app.companion.data.EvoLink
 import com.pokedaisy.app.companion.data.EncounterSlot
 import com.pokedaisy.app.companion.data.WildPin
 import com.pokedaisy.app.companion.PinControl
@@ -55,6 +58,7 @@ import com.pokedaisy.app.companion.data.GuideContext
 import com.pokedaisy.app.companion.data.GuideEntry
 import com.pokedaisy.app.companion.data.GuidePage
 import com.pokedaisy.app.companion.data.GuideRomSource
+import com.pokedaisy.app.companion.data.isNightSet
 import com.pokedaisy.app.companion.data.otherTimeSetOf
 import com.pokedaisy.app.companion.data.wildSetOf
 import com.pokedaisy.app.companion.data.GuideSection
@@ -104,7 +108,8 @@ fun rememberGuide(game: GameKind?, dex: PokedexState?, live: GuideTables?): Guid
         val version = com.pokedaisy.app.companion.data.PcGuide.version
         return remember(version) { com.pokedaisy.app.companion.data.PcGuide.guide?.let { GuideSource(it, null, null, null) } }
     }
-    val tables = dex?.tables?.takeIf { it.evolutions != 0L }
+    // The ROM's evolution table, or a DS cart's own links (no GBA table there): EVOLUTIONS, even for a game with no guide.
+    val tables = dex?.tables?.takeIf { it.evolutions != 0L || it.gen4 != null }
     return remember(game, tables, live) {
         val id = guideId(game, live)
         val text = gameGuide(id)
@@ -152,6 +157,7 @@ class GuideUiState {
 // OptionRows translates them where they're drawn.
 private val HERE = tk("HERE")
 private val NEXT_BOSS = tk("NEXT BOSS")
+private val ALL_BOSSES = tk("ALL BOSSES")
 private val EVOLUTIONS = tk("EVOLUTIONS")
 private val WHERE_IS = tk("WHERE IS")
 private val TIPS = tk("TIPS") // hand-written pages' titles (TIPS, STUCK?...) are translated where drawn too
@@ -175,8 +181,13 @@ fun GuideScreen(source: GuideSource, ui: GuideUiState, snapshot: SnapshotView, m
         val t = source.evolutions
         if (value == null && t != null) value = withContext(Dispatchers.IO) { EvolutionSource.table(t) }
     }
+    // A DS game's evolutions aren't a GBA table: the DEX's own links ([DexDetails.evolutions], from the cart's pages).
+    val linkTables = dex?.tables?.takeIf { it.gen4 != null }
+    val links by produceKeyedState(linkTables?.let { t -> DexDetails.cachedFamily(t, 0)?.let { DexDetails.evolutions(t) } }, linkTables) {
+        if (value == null && linkTables != null) value = withContext(Dispatchers.IO) { DexDetails.evolutions(linkTables) }
+    }
     val live = source.live
-    // The map's wild set the save picks (Emerald Legacy's per-map vars, Lazarus's clock); 0 everywhere else.
+    // The map's wild set the save picks (Emerald Legacy's per-map vars, Lazarus's / Heart and Soul's clock); 0 everywhere else.
     val wildSet = live?.wildSetOf(snapshot.mapGroup, snapshot.mapNum, snapshot.progress) ?: 0
     val here by produceState(
         live?.let { GuideRomSource.cachedEncounters(it, snapshot.mapGroup, snapshot.mapNum, wildSet) },
@@ -223,7 +234,7 @@ fun GuideScreen(source: GuideSource, ui: GuideUiState, snapshot: SnapshotView, m
 
     val pages = buildList {
         if (live != null || world != null || hasAreaGuide(source.id)) {
-            val night = otherSet?.let { wildSet == 1 }
+            val night = otherSet?.let { live?.isNightSet(wildSet) == true }
             add(herePage(
                 snapshot, worldHere ?: here, dex, live != null || world != null, source.text, source.id, ctx,
                 world?.clockNote(snapshot.progress) ?: night?.let { if (it) "NIGHT" else "DAY" },
@@ -231,13 +242,18 @@ fun GuideScreen(source: GuideSource, ui: GuideUiState, snapshot: SnapshotView, m
             ))
         }
         val teams = worldParties ?: parties
-        snapshot.progress?.takeIf { bosses.isNotEmpty() && teams.isNotEmpty() }?.let { add(bossPage(bosses, it, teams, snapshot.party)) }
+        snapshot.progress?.takeIf { bosses.isNotEmpty() && teams.isNotEmpty() }?.let {
+            add(bossPage(bosses, it, teams, snapshot.party))
+            // Every boss, beaten or not, for planning or a rematch (not with SPOILERS on HIDE: the game shows who's next).
+            if (bosses.size > 1 && !com.pokedaisy.app.companion.Spoilers.hiding) add(allBossesPage(bosses, it, teams))
+        }
         addAll(source.text?.pages.orEmpty())
         // No hand-written WHERE IS (the ROM hacks): one built from the area data.
         if (source.text?.pages.orEmpty().none { it.title == WHERE_IS }) source.id?.let { id ->
             generatedWhereIs(id, { activeMapSecData[it]?.name?.uppercase() ?: tr("AREA {0}", it) }) { areaDone(it, snapshot, ctx, dex) }?.let(::add)
         }
         table?.let { add(evolutionsPage(it, snapshot.party, dex)) }
+        if (table == null) links?.let { add(linkEvolutionsPage(it, snapshot.party, dex)) }
     }
     val page = pages.firstOrNull { it.title == ui.page } ?: pages.firstOrNull()
     LaunchedEffect(page?.title) { ui.list.scrollToItem(0) }
@@ -475,7 +491,7 @@ private fun herePage(
     }
     val methods = if (!hasWild) emptyList() else enc?.let {
         listOf(
-            tk("GRASS / CAVE") to it.grass, tk("SAND") to it.sand, tk("SURFING") to it.water, tk("ROCK SMASH") to it.rockSmash,
+            tk("GRASS / CAVE") to it.grass, tk("SAND") to it.sand, tk("SURFING") to it.water, tk("DIVING") to it.dive, tk("ROCK SMASH") to it.rockSmash,
             tk("OLD ROD") to it.oldRod, tk("GOOD ROD") to it.goodRod, tk("SUPER ROD") to it.superRod,
             tk("HEADBUTT") to it.headbutt, tk("HEADBUTT (RARE TREES)") to it.headbuttRare,
         ).filter { (_, l) -> l.isNotEmpty() }
@@ -483,7 +499,7 @@ private fun herePage(
     // The other time of day's Pokémon that the lists above don't have, each once (its first method's odds).
     val onlyThen = otherTime?.let { o ->
         val now = methods.flatMap { (_, l) -> l.map { it.species } }.toSet()
-        listOf(o.grass, o.sand, o.water, o.rockSmash, o.oldRod, o.goodRod, o.superRod, o.headbutt, o.headbuttRare)
+        listOf(o.grass, o.sand, o.water, o.dive, o.rockSmash, o.oldRod, o.goodRod, o.superRod, o.headbutt, o.headbuttRare)
             .flatten().filter { it.species !in now }.distinctBy { it.species }
     }.orEmpty()
 
@@ -639,12 +655,79 @@ private fun bossPage(
     return GuidePage(NEXT_BOSS, (sections + more).ifEmpty { listOf(GuideSection(tk("ALL DONE"), emptyList(), note = tr("Every boss is beaten."))) })
 }
 
+/** ALL BOSSES: every boss's team in the game's order, beaten ones marked, each team's Pokémon open at once (no hints). */
+private fun allBossesPage(
+    bosses: List<com.pokedaisy.app.companion.data.Boss>,
+    progress: com.pokedaisy.app.companion.data.SaveProgress,
+    parties: Map<Int, List<TrainerMon>>,
+): GuidePage {
+    val sections = bosses.flatMap { boss ->
+        val beaten = boss.isDone(progress)
+        boss.teams(progress).map { (label, id) ->
+            val title = if (label == null) trGuide(boss.title) else "${trGuide(boss.title)} · ${trGuide(label)}"
+            val team = parties[id].orEmpty()
+            GuideSection(
+                title,
+                team.mapIndexed { n, mon ->
+                    GuideEntry(
+                        title = speciesName(mon.species),
+                        detail = tr("LV {0}", mon.level),
+                        answer = buildString {
+                            if (mon.moves.isNotEmpty()) append(mon.moves.joinToString(" · ") { lookupMove(it).name })
+                            if (mon.heldItem != 0) append((if (isEmpty()) "" else "\n") + tr("HOLDS {0}", itemName(mon.heldItem)))
+                        }.ifEmpty { speciesName(mon.species) },
+                        icon = mon.species,
+                    )
+                },
+                note = trGuide(boss.where) + if (beaten) " · " + tr("BEATEN") else "",
+            )
+        }
+    }.filter { it.entries.isNotEmpty() }
+    return GuidePage(ALL_BOSSES, sections)
+}
+
 /**
  * EVOLUTIONS, from the ROM's own table: the party's first (how each of them
  * evolves), then every species that evolves some way other than plain
  * levelling. The hint is only the kind (LEVEL UP, USE AN ITEM, TRADE…); the
  * answer names what it becomes.
  */
+/**
+ * [evolutionsPage] from the DEX's evolution links (a DS game): each way in the DEX page's own words ([evolutionHow]),
+ * the hint its kind alone.
+ */
+private fun linkEvolutionsPage(links: Map<Int, List<EvoLink>>, party: List<MonView>, dex: PokedexState?): GuidePage {
+    fun kind(l: EvoLink): String = when {
+        l.reqs.any { it == EvoReq.Trade || it is EvoReq.TradeFor } -> tr("TRADE")
+        l.reqs.any { it is EvoReq.UseItem } -> tr("USE AN ITEM")
+        l.reqs.any { it == EvoReq.Friendship } -> tr("FRIENDSHIP")
+        l.reqs.any { it is EvoReq.Beauty } -> tr("BEAUTY")
+        l.reqs.any { it is EvoReq.Stats } -> tr("LEVEL UP (STATS)")
+        l.reqs.any { it == EvoReq.Random } -> tr("LEVEL UP (RANDOM)")
+        l.reqs.all { it is EvoReq.Level || it == EvoReq.LevelUp || it is EvoReq.Gender } -> tr("LEVEL UP")
+        else -> tr("SPECIAL")
+    }
+    fun entryFor(species: Int): GuideEntry {
+        val evos = links[species].orEmpty()
+        val how = if (evos.isEmpty()) tr("Doesn't evolve.") else evos.joinToString("\n") { "${evolutionHow(it.reqs)} → ${speciesName(it.to)}" }
+        val hidden = com.pokedaisy.app.companion.Spoilers.hiding && !com.pokedaisy.app.companion.Spoilers.seen(species, dex)
+        return GuideEntry(
+            title = if (hidden) "???" else speciesName(species),
+            answer = if (hidden) speciesName(species) + "\n" + how else how,
+            hint = evos.takeIf { it.isNotEmpty() }?.map(::kind)?.distinct()?.joinToString(" / "),
+        )
+    }
+    val partySpecies = party.filter { !it.isEgg && it.species > 0 }.map { it.species }.distinct()
+    val special = links.keys.sorted().filter { s -> links[s].orEmpty().any { l -> l.reqs.size != 1 || l.reqs.single() !is EvoReq.Level } }
+    return GuidePage(
+        EVOLUTIONS,
+        listOfNotNull(
+            partySpecies.takeIf { it.isNotEmpty() }?.let { list -> GuideSection(tk("YOUR PARTY"), list.map(::entryFor)) },
+            GuideSection(tk("SPECIAL EVOLUTIONS"), special.map(::entryFor)),
+        ),
+    )
+}
+
 private fun evolutionsPage(table: List<List<Evolution>>, party: List<MonView>, dex: PokedexState?): GuidePage {
     fun entryFor(species: Int, evos: List<Evolution>): GuideEntry {
         val how = if (evos.isEmpty()) tr("Doesn't evolve.") else evos.joinToString("\n") { evolutionText(it) }

@@ -38,6 +38,8 @@ int pk_wide_gb_configure(uint32_t crc) { (void)crc; return 0; }
 void pk_wide_gb_reset(void) {}
 void pk_wide_gb_snap(void) {}
 int pk_wide_gb_scene(void) { return 0; }
+int pk_wide_gb_in_battle(void) { return 0; }
+int pk_wide_gb_in_menu(void) { return 0; }
 int pk_wide_gb_wants_close(void) { return 0; }
 int pk_wide_gb_last_mode(void) { return 0; }
 int pk_wide_gb_last_score(void) { return 0; }
@@ -50,6 +52,10 @@ int pk_wide_gb_view(struct mCore *core, const uint32_t *frame, uint32_t *out, st
   (void)core; (void)frame; (void)out; (void)v; (void)centre;
   return 0;
 }
+/* HIDE BATTLE MENU's Game Boy side (pk_battle_menu_hide hands a Game Boy core to it): never one on this core. */
+void pk_battle_menu_gb_hide(struct mCore *core, int mode, uint32_t battleMode) { (void)core; (void)mode; (void)battleMode; }
+int pk_battle_menu_gb_hidden(void) { return 0; }
+int pk_battle_menu_gb_sign_why(void) { return 0; }
 
 #ifdef _WIN32
 /* dolphin.c is POSIX sockets (arpa/inet, poll, ifaddrs), which the Windows build leaves out: the GameCube link cable

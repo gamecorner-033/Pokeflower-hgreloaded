@@ -54,6 +54,8 @@ data class AchievementsState(
     val flightPaused: Boolean = false,
     /** A WILD PIN is on: paused the same way until it ends. */
     val wildPinPaused: Boolean = false,
+    /** OTHER VERSION is on: paused the same way until it's off. */
+    val otherVersionPaused: Boolean = false,
     /** LEVEL UP ALL raised the party or PC in this game: paused until another game opens. */
     val levelUpPaused: Boolean = false,
 )
@@ -112,6 +114,10 @@ data class Achievement(
     val percent: Float = 0f,
     /** % of players who have it. */
     val rarity: Float = 0f,
+    /** rcheevos' unlocked bits: 1 softcore, 2 hardcore. */
+    val unlockedBits: Int = if (unlocked) 1 else 0,
+    /** When it was unlocked, Unix seconds; 0 = locked, or not known. */
+    val unlockedAt: Long = 0L,
 )
 
 data class AchievementPopup(

@@ -524,6 +524,7 @@ bool pk_ndsb_init(const char* romPath, const char* savePath, int sampleRate)
     bananaEnv();
     NDSArgs args;   // FreeBIOS and a generated firmware, as BananaDS
     args.OutputSampleRate = ds->sampleRate;
+    if (pk_nds_abi_translated()) args.JIT->FastMemory = false;   // an x86 device running us translated (pk_nds_cores.h)
     ds->nds = new NDS(std::move(args), ds);
     ds->nds->SetNDSCart(std::move(cart));
     ds->nds->Reset();
@@ -696,7 +697,8 @@ int pk_ndsb_finish_save(int maxFrames)
     u32 keys = ds->keys;
     u32 t = touch.exchange(0);
     ds->keys = 0;
-    while (ds->saveDirty && n < maxFrames) {
+    const auto start = std::chrono::steady_clock::now();
+    while (ds->saveDirty && n < maxFrames && pk_nds_finish_save_in_time(start)) {
         pk_ndsb_run_frame();
         n++;
     }
@@ -849,6 +851,8 @@ void pk_ndsb_set_kit_port(int base, const char* code, int revision, const uint32
     pk_nds_field_set_kit(base, code, revision, words, count);
 }
 
+void pk_ndsb_set_kit_arm9(uint32_t size) { pk_nds_field_set_kit_arm9(size); }
+
 void pk_ndsb_set_keep_start_menu(bool on)
 {
     if (ds) ds->keepStartMenu = on;
@@ -857,6 +861,7 @@ void pk_ndsb_set_keep_start_menu(bool on)
 // EXP SHARE: melonDS only (ExpShare.dsFind), as on DSperate. Missing, libpkbananads.so lacked a call pk_nds_bnd_load.cpp
 // looks up and wouldn't load: no game started on BananaDS (Discord, SoulSilver on 1.6.2-beta.1).
 void pk_ndsb_set_exp_share(int, uint32_t) {}
+void pk_ndsb_set_level_cap(int) {}
 
 void pk_ndsb_set_cpu_boost(bool on)
 {

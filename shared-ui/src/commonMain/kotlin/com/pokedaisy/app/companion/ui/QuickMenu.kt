@@ -314,7 +314,12 @@ class QuickMenuState {
         if (blocked(a) != null) return
         when {
             a == QuickAction.FLY -> onRun(a)
-            // Healing the whole party isn't undone: asked first, YES highlighted.
+            // Healing the whole party isn't undone, nor is a reset (what wasn't saved is gone): asked first, YES
+            // highlighted for HEAL, NO for SOFT RESET.
+            a == QuickAction.SOFT_RESET -> {
+                pickIndex = 1
+                confirm = a
+            }
             a == QuickAction.HEAL -> {
                 pickIndex = 0
                 confirm = a
@@ -472,6 +477,7 @@ fun QuickMenu(state: QuickMenuState, snapshot: SnapshotView, actions: QuickActio
                 ) {
                     when {
                         fly != null -> FlyDestinations(state, fly, m)
+                        confirm == QuickAction.SOFT_RESET -> ResetConfirm(state, m)
                         confirm != null -> HealConfirm(state, snapshot, m)
                         repels != null -> RepelKinds(state, repels, snapshot, m)
                         items.isEmpty() -> GbaText(tr("Nothing to show: pick actions in SETTINGS > QUICK MENU"), ink.text, ink.shadow, m, maxLines = 2)
@@ -716,6 +722,21 @@ private fun HealConfirm(state: QuickMenuState, s: SnapshotView, m: GbaTextMetric
     val u = m.u
     GbaText(tr("Heal all your POKéMON?"), ink.text, ink.shadow, m)
     HealPartyRow(s.party.filter { !it.isEgg }, u) { _, mon -> mon.hp to mon.status }
+    ConfirmButtons(state, m)
+}
+
+/** SOFT RESET's question: what a reset loses, then YES / NO (NO highlighted). */
+@Composable
+private fun ResetConfirm(state: QuickMenuState, m: GbaTextMetrics) {
+    GbaText(tr("Reset the game?"), ink.text, ink.shadow, m)
+    GbaText(tr("Anything you haven't saved in the game is lost."), ink.text, ink.shadow, rememberGbaTextMetrics(0.75f), maxLines = 2)
+    ConfirmButtons(state, m)
+}
+
+/** A question's YES / NO side by side: LEFT / RIGHT and A, or a tap. */
+@Composable
+private fun ConfirmButtons(state: QuickMenuState, m: GbaTextMetrics) {
+    val u = m.u
     Row(horizontalArrangement = Arrangement.spacedBy(u * 6)) {
         listOf(tr("YES"), tr("NO")).forEachIndexed { i, text ->
             val noRipple = remember { MutableInteractionSource() }
@@ -763,7 +784,10 @@ private fun PickList(
     val list = rememberLazyListState()
     LaunchedEffect(state.pickIndex) { if (rows.isNotEmpty()) list.animateScrollToItem(state.pickIndex.coerceIn(0, rows.lastIndex)) }
     GbaText(title, ink.text, ink.shadow, m)
-    LazyColumn(Modifier.width(u * if (notes != null) 190 else 150).heightIn(max = u * 110), state = list) {
+    // Arrows at the list's right edge while rows sit above / below it: five rows show, and a list scrolled by touch to a
+    // row that happened to fill the window read as the whole list (FLY's towns past SOOTOPOLIS: a player's report).
+    Box(Modifier.width(u * if (notes != null) 190 else 150)) {
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = u * 110), state = list) {
         itemsIndexed(rows) { i, text ->
             Row(
                 Modifier.fillMaxWidth()
@@ -779,6 +803,9 @@ private fun PickList(
                 notes?.getOrNull(i)?.let { GbaText(it, ink.muted, ink.shadow, rememberGbaTextMetrics(0.75f)) }
             }
         }
+    }
+    if (list.canScrollBackward) ShadowedPixelIcon(PixelIcons.arrowUp, ink.text, ink.shadow, m, Modifier.align(Alignment.TopEnd).padding(end = u * 2))
+    if (list.canScrollForward) ShadowedPixelIcon(PixelIcons.arrowDown, ink.text, ink.shadow, m, Modifier.align(Alignment.BottomEnd).padding(end = u * 2))
     }
 }
 
@@ -867,6 +894,7 @@ private fun QuickIcon(action: QuickAction, s: SnapshotView, actions: QuickAction
         QuickAction.TURBO -> PixelIcon(TURBO_ICON, ink.text, Modifier.size(size * 0.8f))
         QuickAction.TOUCH_SCREEN -> PixelArt(TOUCH_ICON, TOUCH_COLORS, Modifier.size(size * 0.8f))
         QuickAction.COMPANION -> PixelIcon(COMPANION_ICON, ink.text, Modifier.size(size * 0.6f))
+        QuickAction.SOFT_RESET -> PixelIcon(SOFT_RESET_ICON, ink.text, Modifier.size(size * 0.8f))
     }
 }
 
@@ -878,6 +906,8 @@ fun quickMenuRows(
     shown: Set<QuickAction>, binding: String, style: QuickMenuStyle, labels: Boolean,
     setShown: (Set<QuickAction>) -> Unit, setStyle: (QuickMenuStyle) -> Unit, setLabels: (Boolean) -> Unit, onHotkey: () -> Unit,
     available: Set<QuickAction> = QuickAction.entries.toSet(),
+    /** A host's own NEW tag for an action's row, before the shared one (iOS: an action it has only just offered). */
+    actionBadge: (QuickAction) -> String? = { null },
 ): List<SettingRow> {
     fun onOff(b: Boolean) = if (b) tk("ON") else tk("OFF")
     return listOf(
@@ -889,13 +919,14 @@ fun quickMenuRows(
         SettingRow(tk("LABELS"), onOff(labels), subtitle = "Each action's name under its icon") { setLabels(!labels) },
         groupTitle(tk("SHOW")),
     ) + QuickAction.entries.filter { it in available }.map { a ->
-        val badge = when (a) {
+        val badge = actionBadge(a) ?: when (a) {
             QuickAction.BIKE, QuickAction.ROD -> NewFeatures.badge(NewFeatures.REGISTERED_ITEMS)
             QuickAction.FLASH -> NewFeatures.badge(NewFeatures.QUICK_FLASH)
             QuickAction.FLIGHT -> NewFeatures.badge(NewFeatures.FREE_FLIGHT)
             QuickAction.HEAL -> NewFeatures.badge(NewFeatures.POKEMON_CENTER)
             QuickAction.TOUCH_SCREEN -> NewFeatures.badge(NewFeatures.QUICK_TOUCH)
             QuickAction.TURBO -> NewFeatures.badge(NewFeatures.QUICK_TURBO)
+            QuickAction.SOFT_RESET -> NewFeatures.badge(NewFeatures.QUICK_SOFT_RESET)
             else -> null
         }
         SettingRow(a.label, onOff(a in shown), labelBadge = badge, labelIcon = quickRowIcon(a), iconPixels = ROW_ICON_PIXELS) {
@@ -925,13 +956,14 @@ private fun quickRowIcon(action: QuickAction): @Composable () -> Unit = {
         QuickAction.TURBO -> PixelIcon(TURBO_ICON, text, fill)
         QuickAction.TOUCH_SCREEN -> PixelArt(TOUCH_ICON, TOUCH_COLORS, fill)
         QuickAction.COMPANION -> PixelIcon(COMPANION_ICON, text, Modifier.fillMaxSize(0.75f))
+        QuickAction.SOFT_RESET -> PixelIcon(SOFT_RESET_ICON, text, fill)
     }
 }
 
 /** SETTINGS' row for the page. */
 fun quickMenuBadge(): String? = NewFeatures.badge(NewFeatures.QUICK_MENU) ?: NewFeatures.badge(NewFeatures.QUICK_FLASH)
     ?: NewFeatures.badge(NewFeatures.FREE_FLIGHT) ?: NewFeatures.badge(NewFeatures.QUICK_TOUCH) ?: NewFeatures.badge(NewFeatures.QUICK_TURBO)
-    ?: NewFeatures.badge(NewFeatures.REGISTERED_ITEMS)
+    ?: NewFeatures.badge(NewFeatures.REGISTERED_ITEMS) ?: NewFeatures.badge(NewFeatures.QUICK_SOFT_RESET)
 
 /** MOVE_FLASH (the quick menu's FLASH tile, the party check). */
 const val FLASH_MOVE = 148
@@ -1041,6 +1073,22 @@ private val LOAD_STATE_ICON = listOf(
 
 private val STATE_COLORS = mapOf(
     'K' to Color(0xFF202838), 'D' to Color(0xFF4870C0), 'L' to Color(0xFFE8ECF4), 'A' to Color(0xFFF8C030),
+)
+
+/** An arrow round in a circle: SOFT RESET. */
+private val SOFT_RESET_ICON = listOf(
+    "............",
+    "....1111.1..",
+    "..11....111.",
+    ".1......111.",
+    ".1.....1111.",
+    "1...........",
+    "1...........",
+    ".1........1.",
+    ".1........1.",
+    "..11....11..",
+    "....1111....",
+    "............",
 )
 
 /** An A with speed lines: TURBO A. */

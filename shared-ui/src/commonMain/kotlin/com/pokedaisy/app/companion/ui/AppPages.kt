@@ -112,6 +112,15 @@ fun SetupRomsPage(s: SetupRomsModel, m: GbaTextMetrics, small: GbaTextMetrics, o
     )
 }
 
+/** MAKE IT YOURS (Setup's last step): CUSTOMIZE's walk through the look, offered once to a new player. */
+@Composable
+fun SetupLookPage(m: GbaTextMetrics, small: GbaTextMetrics, onCustomize: () -> Unit) {
+    Heading(tr("MAKE IT YOURS (OPTIONAL)"), m)
+    Para(tr("Pick how PokéDaisy looks: the view, the colors, the letters, the tab bar and more, each with a preview."), small)
+    Para(tr("Skip this if you like: CUSTOMIZE is in SETTINGS > LOOK any time."), small, muted = true)
+    Row { OptionButton(tr("CUSTOMIZE"), m, emphasis = true, onClick = onCustomize) }
+}
+
 /** The ROMS step's scan: its progress, then the games it found. */
 @Composable
 private fun RomsFound(s: SetupRomsModel, m: GbaTextMetrics, small: GbaTextMetrics) {
@@ -306,6 +315,13 @@ object AppLinks {
 }
 
 /**
+ * The footer's version, short (the user's call, 2026-12-01: the footer was crowded): "v1.7.0", a beta "v1.7.0b2", a release
+ * candidate "v1.7.0rc1".
+ */
+internal fun footerVersion(version: String): String =
+    "v" + version.replace("-beta.", "b").replace("-rc.", "rc")
+
+/**
  * Settings HOME's footer docked to the screen's bottom edge, as wide as Settings: the version and the links on a band a
  * little tinted toward the header (more there than the page, less than the header), a line along its top.
  */
@@ -315,7 +331,7 @@ fun AppAboutBar(version: String, m: GbaTextMetrics, onOpenUrl: (String) -> Unit)
     val u = m.u
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().clearsBackgroundTasks()
             .drawBehind {
                 // The header's own shadow (LibraryHeaderBar's), cast up over the page: MODERN's soft one, RETRO its frame line.
                 val px = u.toPx()
@@ -327,7 +343,7 @@ fun AppAboutBar(version: String, m: GbaTextMetrics, onOpenUrl: (String) -> Unit)
             .padding(horizontal = 16.dp + u * 4, vertical = u * 8),
     ) {
         GbaText(
-            tr("POKéDAISY {0}  ·  by {1}", version, "Lidor Itzhari (@lidor30)"),
+            "${footerVersion(version)}  ·  @lidor30",
             OptionColors.label, OptionColors.labelShadow, small, modifier = Modifier.weight(1f),
         )
         FooterLink("Discord", m, small, Modifier.padding(start = u * 6), icon = { DiscordMark() }) { onOpenUrl(Discord.URL) }
@@ -345,7 +361,7 @@ fun AppAboutFooter(version: String, m: GbaTextMetrics, onOpenUrl: (String) -> Un
             modifier = Modifier.fillMaxWidth().padding(horizontal = m.u * 8, vertical = m.u * 3),
         ) {
             GbaText(
-                tr("POKéDAISY {0}  ·  by {1}", version, "Lidor Itzhari (@lidor30)"),
+                "${footerVersion(version)}  ·  @lidor30",
                 OptionColors.label, OptionColors.labelShadow, small, modifier = Modifier.weight(1f),
             )
             FooterLink("Discord", m, small, Modifier.padding(start = m.u * 6), icon = { DiscordMark() }) { onOpenUrl(Discord.URL) }

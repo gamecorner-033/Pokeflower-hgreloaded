@@ -46,6 +46,8 @@ class PrefsCompanionSettings(
     }
     override val oneTapMoves get() = prefs.oneTapMoves
     override fun setOneTapMoves(on: Boolean) { prefs.oneTapMoves = on }
+    override val battleCoach get() = prefs.battleCoach
+    override fun setBattleCoach(on: Boolean) { prefs.battleCoach = on }
     override val battleInfoFirst get() = prefs.battleInfoFirst
     override fun setBattleInfoFirst(on: Boolean) { prefs.battleInfoFirst = on }
     override val battleSuggestionsFirst get() = prefs.battleSuggestionsFirst
@@ -85,6 +87,11 @@ class PrefsCompanionSettings(
     }
     override val raIcons get() = prefs.raIcons
     override fun setRaIcons(on: Boolean) { prefs.raIcons = on }
+    override val raPopups get() = prefs.raPopups
+    override fun setRaPopups(on: Boolean) { prefs.raPopups = on }
+    override val raProgressPopups get() = prefs.raProgressPopups
+    override fun setRaProgressPopups(on: Boolean) { prefs.raProgressPopups = on }
+    override fun setTweak(key: String, on: Boolean) = prefs.setTweak(key, on)
     override val dayNight get() = prefs.dayNight
     override fun setDayNight(on: Boolean) { prefs.dayNight = on }
     override val follower get() = prefs.follower
@@ -109,6 +116,8 @@ class PrefsCompanionSettings(
     }
     override val runIndoors get() = prefs.runIndoors
     override fun setRunIndoors(on: Boolean) { prefs.runIndoors = on; changed(Change.FIELD_OPTIONS) }
+    override val otherVersion get() = prefs.otherVersion
+    override fun setOtherVersion(on: Boolean) { prefs.otherVersion = on; changed(Change.FIELD_OPTIONS) }
     override val lowHpBeep get() = prefs.lowHpBeep
     override fun setLowHpBeep(on: Boolean) { prefs.lowHpBeep = on; changed(Change.FIELD_OPTIONS) }
     override val fieldPoison get() = prefs.fieldPoison

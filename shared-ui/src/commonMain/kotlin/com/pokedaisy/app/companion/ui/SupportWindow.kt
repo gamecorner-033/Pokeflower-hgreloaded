@@ -40,6 +40,7 @@ fun SupportWindow(
     onSite: (SupportAsk.Site) -> Unit,
     onLater: () -> Unit,
     onNoThanks: () -> Unit,
+    onSupporter: () -> Unit = {},
 ) {
     // Donation/tip prompts are removed in PokeFlower.
 }

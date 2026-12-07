@@ -357,10 +357,33 @@ const ItemFns HEARTGOLD_ITEMS = {
     },
 };
 
+// The Gen 4 carts the bag's and TRADE EVOLUTIONS' US tables stand for: 1 Platinum's, 2 HeartGold / SoulSilver's, 0
+// neither. Beside the US carts themselves (call set 2 is the German and French HeartGold / SoulSilver too), the builds
+// whose code is the US cart's at every address those tables name, every routine compared (scripts/gen_ds_retail_code.py's
+// windows, 2026-12-02): byte for byte on the English carts sold in Europe (rev 10) and US Platinum rev 0; on the German,
+// French and Italian HeartGold / SoulSilver and Spanish SoulSilver but for three words, each routine's pointer to that
+// cart's own data (the tables name routines only). The Japanese, Korean and Spanish HeartGold and the French / Spanish
+// Platinum have them elsewhere: nothing. Each table's first words are still checked before a job.
+static int usCodeFamily(const PkNdsFieldGame* game)
+{
+    const int set = game->callSet;
+    if (set == 1 || set == 2) return set;
+    if (set >= 300 && set < 300 + PK_NDS_PORTS4P_COUNT) {
+        const PkNdsPort4P& p = PK_NDS_PORTS4P[set - 300];
+        if (!strcmp(p.code, "CPUE") && (p.revision == 0 || p.revision == 10)) return 1;
+    }
+    if (set >= 100 && set < 100 + PK_NDS_PORTS4_COUNT) {
+        const PkNdsPort4& p = PK_NDS_PORTS4[set - 100];
+        if ((!strcmp(p.code, "IPKE") || !strcmp(p.code, "IPGE")) && p.revision == 10) return 2;
+        if ((!strcmp(p.code, "IPKI") || !strcmp(p.code, "IPGI") || !strcmp(p.code, "IPGS")) && p.revision == 0) return 2;
+    }
+    return 0;
+}
+
 const ItemFns* itemFnsFor(const PkNdsFieldGame* game)
 {
     if (!game) return nullptr;
-    switch (game->callSet) {
+    switch (usCodeFamily(game)) {
     case 1: return &PLATINUM_ITEMS;
     case 2: return &HEARTGOLD_ITEMS;
     default: return nullptr;
@@ -521,7 +544,7 @@ const EvoFns HEARTGOLD_EVO = {
 const EvoFns* evoFnsFor(const PkNdsFieldGame* game)
 {
     if (!game) return nullptr;
-    switch (game->callSet) {
+    switch (usCodeFamily(game)) {
     case 1: return &PLATINUM_EVO;
     case 2: return &HEARTGOLD_EVO;
     default: return nullptr;
@@ -644,6 +667,10 @@ int nextSeq = 1;
 PkNdsItem5Effect item5Effect = {};
 Pending pending = {};
 int lastDone = 0, lastFailed = 0;
+// The hack's own ITCM bytes to put back (pk_nds_call_keep_itcm) and whether to check them on the next free frame.
+static std::vector<u8> keepBytes;
+static u32 keepAddr = 0;
+static bool keepCheck = false;
 uint32_t lastResults[PK_NDS_MAX_RESULTS];
 
 // The language ports' functions (pk_nds_ports_gen.h): HeartGold's and Black's tables with each port's addresses. Black 2's
@@ -920,6 +947,9 @@ struct HmFns {
     struct { u32 addr, word; } code[7];
 };
 
+#define PLATINUM_HMS 15, 19, 57, 70, 127, 249, 431, 432, 0    // CUT, FLY, SURF, STRENGTH, WATERFALL, ROCK SMASH, ROCK CLIMB, DEFOG
+#define HEARTGOLD_HMS 15, 19, 57, 70, 127, 249, 250, 431, 0   // CUT, FLY, SURF, STRENGTH, WATERFALL, ROCK SMASH, WHIRLPOOL, ROCK CLIMB
+
 // pret/pokeplatinum's xMAP (US rev 1): Party_HasMonWithMove, ScrCmd_FindPartySlotWithMove and what they call.
 const HmFns PLATINUM_HM = {
     {
@@ -927,7 +957,7 @@ const HmFns PLATINUM_HM = {
         // SaveData_GetParty
         0x0203E839, 0x0203F119, 0x0203F151,               // ScriptContext_ReadHalfWord, FieldSystem_GetVarPointer / _TryGetVar
         0x80, 0x0C, 76, 54, 0xFF, 0,                      // ScriptContext.fieldSystem, FieldSystem.saveData; IS_EGG, MOVE1
-        {15, 19, 57, 70, 127, 249, 431, 432, 0},          // CUT, FLY, SURF, STRENGTH, WATERFALL, ROCK SMASH, ROCK CLIMB, DEFOG
+        {PLATINUM_HMS},
     },
     {
         {0x020549A0, PK_NDS_HM_HAS_MOVE, {0x9000B5F8, 0xF0251C0D, 0x1C07FBA7, 0x2F002600}},
@@ -945,7 +975,7 @@ const HmFns HEARTGOLD_HM = {
         0x02074641, 0x02074645, 0x0206E541, 0x02074905,   // Party_GetCount, Party_GetMonByIndex, GetMonData, SaveArray_Party_Get
         0x0203FE2D, 0x02040375, 0x020403AD,               // ScriptReadHalfword, GetVarPointer, FieldSystem_VarGet
         0x80, 0x0C, 76, 54, 0xFF, 0,
-        {15, 19, 57, 70, 127, 249, 250, 431, 0},          // CUT, FLY, SURF, STRENGTH, WATERFALL, ROCK SMASH, WHIRLPOOL, ROCK CLIMB
+        {HEARTGOLD_HMS},
     },
     {
         {0x020542E8, PK_NDS_HM_HAS_MOVE, {0x9000B5F8, 0xF0201C0D, 0x1C07F9A7, 0x2F002600}},
@@ -956,6 +986,10 @@ const HmFns HEARTGOLD_HM = {
         {0x0203FE2C, 0x1C4B6881}, {0x02040374, 0x1C05B538}, {0x020403AC, 0x1C0CB510},
     },
 };
+
+// The other builds of those games (scripts/gen_ds_hm_ports.py, from each cart's own code): the same two checks at their
+// own addresses, calling the same seven routines at theirs. The European carts mostly sit where the US ones do.
+#include "pk_nds_hm_ports_gen.h"
 
 // Black 2 (no decomp; Ghidra on the cart's own code): the field's (gameData, move) check (Surf, Waterfall from the A
 // press) and the script command that writes the slot knowing a move (6: nobody), command 44 of the field scripts' table.
@@ -1042,11 +1076,31 @@ static const HmFns* hmFnsFor(const PkNdsFieldGame* game)
         default: return nullptr;
         }
     }
-    switch (game->callSet) {   // Gen 4's gen is 0
-    case 1: return &PLATINUM_HM;
-    case 2: return &HEARTGOLD_HM;
-    default: return nullptr;
-    }
+    // Gen 4's gen is 0. Platinum: the US carts (1), French (8) and the ports (300 + n); HeartGold / SoulSilver: the US,
+    // German and French carts (2) and the ports (100 + n). Not Origin HeartGold (7): its engine is its own.
+    const int set = game->callSet;
+    if (set == 1 || set == 8 || (set >= 300 && set < 400)) return &PLATINUM_HM;
+    if (set == 2 || (set >= 100 && set < 200)) return &HEARTGOLD_HM;
+    return nullptr;
+}
+
+static bool hmCodeHolds(const PkNdsCallMemory& mem, const HmFns* h)
+{
+    for (const auto& c : h->code)
+        if (rd32(mem, c.addr) != c.word) return false;
+    return true;
+}
+
+// The table for the cart that is running: its kind's US table, or the build of it (pk_nds_hm_ports_gen.h) whose seven
+// routines' first words are in the game's memory where that table has them. None of them there: nothing is touched.
+static const HmFns* hmFnsIn(const PkNdsCallMemory& mem, const PkNdsFieldGame* game)
+{
+    const HmFns* us = hmFnsFor(game);
+    if (!us || hmCodeHolds(mem, us)) return us;
+    if (game->gen == 5) return nullptr;
+    for (const HmFns* const* p = us == &PLATINUM_HM ? PLATINUM_HM_PORTS : HEARTGOLD_HM_PORTS; *p; p++)
+        if (hmCodeHolds(mem, *p)) return *p;
+    return nullptr;
 }
 
 bool pk_nds_call_hm_supported(const PkNdsFieldGame* game)
@@ -1054,20 +1108,28 @@ bool pk_nds_call_hm_supported(const PkNdsFieldGame* game)
     return hmFnsFor(game) != nullptr;
 }
 
-int pk_nds_call_hm_free(const PkNdsCallMemory& mem, const PkNdsFieldGame* game, bool on, uint32_t changed[8])
+int pk_nds_call_hm_free(const PkNdsCallMemory& mem, const PkNdsFieldGame* game, bool on, uint32_t owned, uint32_t changed[8])
 {
-    const HmFns* h = hmFnsFor(game);
+    const HmFns* h = hmFnsIn(mem, game);
     if (!h) return 0;
-    for (const auto& c : h->code)
-        if (rd32(mem, c.addr) != c.word) return 0;
+    if (!hmCodeHolds(mem, h)) return 0;
     if (on) {
         // the helper first, then the jumps into it
         u8 have[sizeof(PK_NDS_HM_CODE)];
         itcmRead(mem, PK_NDS_HM_ADDR, have, sizeof(have));
         if (memcmp(have, PK_NDS_HM_CODE, sizeof(have))) itcmWrite(mem, PK_NDS_HM_ADDR, PK_NDS_HM_CODE, sizeof(have));
+        // Gen 5 has no badge check before a field move: only the HMs the bag holds ([owned], bit i = hms[i]) are stood in
+        // for, else NO HMS NEEDED let the player Surf from the start (DsHmFree.ownedMask). Gen 4's badges stay the gate.
+        PkNdsHm want = h->hm;
+        if (game->gen == 5) {
+            int k = 0;
+            for (int i = 0; i < 12 && h->hm.hms[i]; i++)
+                if (owned & (1u << i)) want.hms[k++] = h->hm.hms[i];
+            for (; k < 12; k++) want.hms[k] = 0;
+        }
         PkNdsHm args;
         itcmRead(mem, PK_NDS_HM_ARGS, &args, sizeof(args));
-        if (memcmp(&args, &h->hm, sizeof(args))) itcmWrite(mem, PK_NDS_HM_ARGS, &h->hm, sizeof(args));
+        if (memcmp(&args, &want, sizeof(args))) itcmWrite(mem, PK_NDS_HM_ARGS, &want, sizeof(args));
     }
     int n = 0;
     for (const HmSite& site : h->sites) {
@@ -1387,17 +1449,56 @@ static void unhookPending(const PkNdsCallMemory& mem, const PkNdsFieldGame* game
     }
     pending.state = -1;
     lastFailed = pending.seq;
+    keepCheck = true;
+}
+
+// A hack's own code in the ITCM our hook borrows (Boundless Black 2's runs up to 0x01FFFDA0, where retail Black 2's
+// ends at 0x01FF9400): its bytes from the cart, put back whenever no job of ours is in there. Left written over, its
+// battle bag and party screens jumped into our job's arguments (headless, after one PC and one FLY: a data abort).
+
+void pk_nds_call_keep_itcm(uint32_t addr, const uint8_t* bytes, uint32_t len)
+{
+    if (!bytes || !len || addr < 0x01FF8000u || addr + len > 0x02000000u) {
+        keepBytes.clear();
+        keepCheck = false;
+        return;
+    }
+    keepBytes.assign(bytes, bytes + len);
+    keepAddr = addr;
+    keepCheck = true;   // a resume state may hold an older build's leftovers
+}
+
+static void restoreKept(const PkNdsCallMemory& mem, const PkNdsFieldGame* game)
+{
+    keepCheck = false;
+    if (keepBytes.empty()) return;
+    // Never under a hook the game can still call (a state loaded with one armed: pk_nds_call_disarm_loaded's case).
+    if (const Gen5Fns* g5 = gen5FnsFor(game)) {
+        u32 gs = rd32(mem, g5->gameSystemPtr);
+        if (inMain(gs) && rd32(mem, gs + (u32) g5->offEventCheck) == PK_NDS_HOOK_ADDR) {
+            keepCheck = true;
+            return;
+        }
+    }
+    std::vector<u8> have(keepBytes.size());
+    itcmRead(mem, keepAddr, have.data(), (u32) have.size());
+    // Only when it differs: rewriting the ITCM drops the JIT's blocks.
+    if (have != keepBytes) itcmWrite(mem, keepAddr, keepBytes.data(), (u32) keepBytes.size());
 }
 
 void pk_nds_call_frame(const PkNdsCallMemory& mem, const PkNdsFieldGame* game)
 {
-    if (!pending.seq || pending.state != 0) return;
+    if (!pending.seq || pending.state != 0) {
+        if (keepCheck) restoreKept(mem, game);
+        return;
+    }
     u32 done;
     itcmRead(mem, PK_NDS_JOB + offsetof(PkNdsJob, done), &done, 4);
     if (done == (u32) pending.seq) {
         pending.state = 1;
         lastDone = pending.seq;
         itcmRead(mem, PK_NDS_JOB + offsetof(PkNdsJob, res), lastResults, sizeof(lastResults));
+        keepCheck = true;
         return;
     }
     if (++pending.frames < 8) return;
@@ -1411,6 +1512,7 @@ void pk_nds_call_cancel(const PkNdsCallMemory& mem, const PkNdsFieldGame* game)
     // already entered the hook prologue before restoring the callback.
     if (pending.state == 0) unhookPending(mem, game);
     pending = {};
+    keepCheck = true;
 }
 
 bool pk_nds_call_disarm_loaded(const PkNdsCallMemory& mem, const PkNdsFieldGame* game)
@@ -1488,6 +1590,7 @@ void pk_nds_call_itcm_write(const PkNdsCallMemory& mem, uint32_t addr, const voi
 void pk_nds_call_reset(void)
 {
     pending = {};
+    keepCheck = true;   // a state just loaded may hold our hook's bytes in a hack's code (pk_nds_call_keep_itcm)
 }
 
 void pk_nds_call_item5_effect(const PkNdsItem5Effect& effect)

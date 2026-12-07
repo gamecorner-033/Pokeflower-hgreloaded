@@ -7,8 +7,8 @@
 // written once the game's writes have been quiet for SAVE_QUIET_FRAMES, states behind our header carrying the save's
 // CRC32 (pk_nds_state_matches_save), the field read (pk_nds_field.cpp, RAM only, as on the Linux port). What it
 // doesn't have yet, all melonDS internals: EXPAND (pk_nds_wide), DS RESOLUTION (pk_nds_gl), the game's own functions
-// (pk_nds_call: PC / FLY), STEADY music's second core (pk_nds_music), DS CPU BOOST - those calls do nothing here and
-// report off; the settings grey them out.
+// (pk_nds_call: PC / FLY), DS CPU BOOST - those calls do nothing here and report off; the settings grey them out.
+// STEADY music is here, its own way: a second DSperate from the game's state, its ARM9 stopped (pk_ndsd_music_start).
 //
 // States are DSperate's own format and never cross cores: a melonDS state isn't loaded here (2 from
 // pk_nds_state_matches_save, so a resume boots from the save file instead), nor this core's there. A state is loaded
@@ -61,6 +61,7 @@ using ds::s16;
 namespace {
 
 constexpr int SAVE_QUIET_FRAMES = 30;
+constexpr size_t BOUNDLESS_SAVE = 0x100000;
 constexpr u32 STATE_MAGIC = PK_NDS_STATE_MAGIC_DSPERATE;
 constexpr u32 STATE_VERSION = 1;
 constexpr u32 ROM_WINDOW = 0x08000000; // pk_nds_read: the cart's ROM file from here
@@ -94,17 +95,18 @@ struct Ds {
 
 Ds* d = nullptr;
 
-// Secondary ARM7-only DSperate instance for STEADY FF music (same technique as melonDS's pk_nds_music.cpp):
-// copies live state, halts ARM9 permanently, skips GPU drawing, drains ARM7->ARM9 IPC FIFO and clears the
-// shared ARM7 sound flag at 0x027FFF96 so the ARM7 sequencer plays on smoothly at 1x while the game runs fast.
+// STEADY music (pk_nds_music.cpp's way, on DSperate): a second console loaded from the game's state with its ARM9
+// stopped for good, so the ARM7's sound driver plays the song on at 1x by itself while the game runs fast. Booted once a
+// game (the ROM is mapped, not read: the second console costs little memory) and kept for the next song.
 struct Music {
     std::unique_ptr<ds::NDS> nds;
     bool playing = false;
-    std::vector<s16> in;
+    std::vector<s16> in;                     // as Ds::in / Ds::pos, for its own SPU
     double pos = 0;
-    float gain = 1.f, gainStep = 0.f;
+    float gain = 1.f, gainStep = 0.f;        // pk_ndsd_music_fade_out: down by gainStep a frame
     PkNdsSfxMixer sfx;
 };
+
 Music music;
 
 // Extracts all 16 SPU channels from a DSperate instance via its public Spu::sync_state(Writer) serializer
@@ -134,7 +136,6 @@ bool readSpuChannels(ds::NDS& nds, PkNdsSfxChannel out[16])
     }
     return true;
 }
-
 // The stylus, from any thread: bit 31 = down, x in bits 8-15, y in bits 0-7 (as pk_nds.cpp).
 std::atomic<u32> touch {0};
 
@@ -212,37 +213,37 @@ bool writeSaveFile()
     return ok;
 }
 
-// Resamples SPU stereo frames linearly from spu.output_rate_hz() to [rate] into [dst] (up to [cap] stereo frames).
-template <typename Spu>
-int resampleSpu(Spu& spu, std::vector<s16>& in, double& pos, double rate, s16* dst, int cap)
+// [spu]'s frames since the last call, resampled (linearly) to [rate] a second into [out] (at most [cap] stereo frames);
+// [in] / [pos] carry what's left over between calls. Returns the frames written.
+int resample(ds::spu::Spu& spu, std::vector<s16>& in, double& pos, double rate, s16* out, int cap)
 {
     s16 chunk[2048];
     size_t n;
     while ((n = spu.take(chunk, 1024)) > 0) in.insert(in.end(), chunk, chunk + n * 2);
     const size_t have = in.size() / 2;
     const double step = spu.output_rate_hz() / rate;
-    int out = 0;
-    while (out < cap && pos + 1 < (double) have) {
+    int got = 0;
+    while (got < cap && pos + 1 < (double) have) {
         size_t i = (size_t) pos;
         double f = pos - (double) i;
         for (int c = 0; c < 2; c++) {
             double a = in[i * 2 + c], b = in[(i + 1) * 2 + c];
-            dst[out * 2 + c] = (s16) std::lround(a + (b - a) * f);
+            out[got * 2 + c] = (s16) std::lround(a + (b - a) * f);
         }
-        out++;
+        got++;
         pos += step;
     }
     // Keep from the frame the next output frame starts at (it and the one after are what it mixes).
     size_t used = std::min((size_t) pos, have);
     in.erase(in.begin(), in.begin() + (ptrdiff_t) (used * 2));
     pos -= (double) used;
-    return out;
+    return got;
 }
 
-// The SPU's frames since the last call, resampled (linearly) to d->rate a second into d->audio.
+// The game's SPU frames since the last call, resampled to d->rate a second into d->audio.
 void takeAudio()
 {
-    d->audioFrames = resampleSpu(d->nds->spu, d->in, d->pos, d->rate, d->audio.data(), (int) d->audio.size() / 2);
+    d->audioFrames = resample(d->nds->spu, d->in, d->pos, d->rate, d->audio.data(), (int) d->audio.size() / 2);
 }
 
 u32 mainRead32(u32 addr)
@@ -308,7 +309,8 @@ bool pk_ndsd_init(const char* romPath, const char* savePath, int sampleRate)
 {
     pk_ndsd_deinit();
     // Fast memory maps the guest in 4 KB views; a 16 KB-page kernel can't: the recompiler goes through the page table.
-    if (sysconf(_SC_PAGESIZE) != 4096) setenv("DS_FASTMEM", "0", 0);
+    // Nor under an ABI translator, which never sees the patched access sites (pk_nds_abi_translated).
+    if (sysconf(_SC_PAGESIZE) != 4096 || pk_nds_abi_translated()) setenv("DS_FASTMEM", "0", 0);
     d = new Ds();
     d->romPath = romPath;
     d->rate = sampleRate > 0 ? sampleRate : 48000;
@@ -325,6 +327,11 @@ bool pk_ndsd_init(const char* romPath, const char* savePath, int sampleRate)
         d->saveReadOnly = probe == nullptr;
         if (probe) fclose(probe);
         if (d->saveReadOnly) LOGI("save opened read-only (new saves won't persist): %s", savePath);
+        // Boundless Black 2 (IMWE) needs a 1 MB save, and its code is in no save list: DSperate named a 512 KB chip from
+        // its first access and every save failed (Discord, 1.7.0: "save error" on the first save). A blank or a 512 KB
+        // file (one of those failed saves) is the 1 MB chip, its rest erased; melonDS picks 1 MB by itself.
+        if (std::memcmp(d->nds->cart->header().game_code, "IMWE", 4) == 0 && save.size() < BOUNDLESS_SAVE)
+            save.resize(BOUNDLESS_SAVE, 0xFF);
         if (!save.empty() && !d->nds->cart->load_save(save.data(), save.size()).fitted) {
             // Not the size of this game's save chip: the file is left alone (a write would cut it to the chip's size).
             LOGE("DSperate: the save isn't this game's save size (%zu bytes); not starting, so it isn't overwritten",
@@ -351,11 +358,12 @@ bool pk_ndsd_init(const char* romPath, const char* savePath, int sampleRate)
 
 void pk_ndsd_deinit(void)
 {
+    // The music copy belongs to the game: another game (or this one again) boots its own.
     music.playing = false;
+    music.nds.reset();
     music.in.clear();
     music.pos = 0;
     music.sfx.reset();
-    music.nds.reset();
     if (!d) return;
     if (d->nds) {
         pk_ndsd_flush_save();
@@ -449,7 +457,8 @@ int pk_ndsd_finish_save(int maxFrames)
     u32 keys = d->keys;
     u32 t = touch.exchange(0);
     d->keys = 0;
-    while (d->nds->cart->sram_dirty() && n < maxFrames) {
+    const auto start = std::chrono::steady_clock::now();
+    while (d->nds->cart->sram_dirty() && n < maxFrames && pk_nds_finish_save_in_time(start)) {
         pk_ndsd_run_frame();
         n++;
     }
@@ -608,6 +617,7 @@ void pk_ndsd_set_cpu_boost(bool) {}
 
 // EXP SHARE: melonDS's alone (its FULL EXP patches the battle overlay's code, which DSperate's recompiler wouldn't see).
 void pk_ndsd_set_exp_share(int, uint32_t) {}
+void pk_ndsd_set_level_cap(int) {}
 
 int pk_ndsd_set_cheats(const uint32_t* words, int nWords, const int32_t* lengths, int nCheats)
 {
@@ -629,20 +639,18 @@ int pk_ndsd_set_cheats(const uint32_t* words, int nWords, const int32_t* lengths
     return (int) d->cheats.size();
 }
 
-// STEADY FF music on DSperate: copies live state into a second interpreter-only ds::NDS with ARM9 halted and GPU
-// drawing skipped so ARM7 continues sequencing the current BGM at 1x while the live game runs fast.
+// STEADY music (see Music above). The song and its player's state are the field read's, as on melonDS (pk_nds.cpp's
+// pk_ndsm_bgm / pk_ndsm_bgm_state): -1 for a cart whose sound system isn't mapped, so FF plays SPED-UP there.
 int pk_ndsd_bgm(void)
 {
     if (!d || !d->field || !d->field->currentBgm) return -1;
+    // Gen 5: a stack of songs (a battle's over the field's), the playing one at its depth.
     u32 depth = d->field->bgmDepth ? mainRead32(d->field->bgmDepth) : 0;
     if (depth > 7) return -1;
     return (int) (mainRead32(d->field->currentBgm + 0x1C * depth) & 0xFFFF);
 }
 
-int pk_ndsd_bgm_state(void)
-{
-    return d && d->field ? pk_nds_bgm_settle(d->field, mainRead32) : 0x7F00;
-}
+int pk_ndsd_bgm_state(void) { return d && d->field ? pk_nds_bgm_settle(d->field, mainRead32) : 0x7F00; }
 
 bool pk_ndsd_music_start(void)
 {
@@ -651,27 +659,29 @@ bool pk_ndsd_music_start(void)
     ds::state::Writer w;
     std::string err;
     if (!d->nds->save_state(w, err)) {
-        LOGE("DSperate music: save_state failed: %s", err.c_str());
+        LOGE("DSperate music: the game's state failed: %s", err.c_str());
         return false;
     }
-    if (!music.nds) {
-        music.nds = boot(d->romPath);
-        if (!music.nds) return false;
-    }
+    if (!music.nds && !(music.nds = boot(d->romPath))) return false;
     ds::NDS& n = *music.nds;
-    const auto& data = w.data();
-    ds::state::Reader r(data.data(), data.size());
+    ds::state::Reader r(w.data().data(), w.data().size());
     if (!n.load_state(r, err)) {
-        LOGE("DSperate music: load_state failed: %s", err.c_str());
+        // A failed load leaves the console unusable: the next start boots another.
+        LOGE("DSperate music: the copy didn't load: %s", err.c_str());
         music.nds.reset();
         return false;
     }
+    // The ARM9 stopped for good: halted with no interrupt that could wake it (Io::update_irq wakes an ARM9 only on
+    // IME and IE & IF). The game's logic, screens and commands to the sound driver stop with it; the ARM7 plays on.
     n.io.cpu_io[0].ime = 0;
     n.io.cpu_io[0].ie = 0;
-    n.io.update_irq(ds::Cpu::ARM9);
     n.arm9->halted = true;
+    n.io.update_irq(ds::Cpu::ARM9);
+    // Nobody sees its screens: no 2D lines, no 3D raster, not even on a frame that captures the display.
+    n.gpu.set_frameskip_capture(true);
     n.gpu.set_frame_skip(true);
-    n.gpu.reg_write(0x04000064u, 0, 32);
+    n.gpu.set_screen_visible(1, false);
+    // Whatever its SPU had mixed but not handed out yet is the game's own stream's.
     s16 drop[2048];
     while (n.spu.take(drop, 1024) > 0) {}
     music.in.clear();
@@ -691,29 +701,21 @@ int pk_ndsd_music_read(int16_t* out, int maxFrames)
 {
     if (!d || !music.playing || !music.nds || maxFrames <= 0) return 0;
     ds::NDS& n = *music.nds;
-    for (int i = 0; i < 16 && !(n.bus.read16(ds::Cpu::ARM9, 0x04000184u) & 0x100); i++) {
-        (void) n.bus.read32(ds::Cpu::ARM9, 0x04100000u);
-    }
-    u8* m = n.bus.main_ram.get();
-    const u32 mask = n.bus.main_ram_size() - 1;
-    const u32 off = 0x027FFF96u & mask;
-    u16 f = (u16) m[off] | ((u16) m[(off + 1) & mask] << 8);
-    if (f & 1) {
-        f &= ~1u;
-        m[off] = (u8) f;
-        m[(off + 1) & mask] = (u8) (f >> 8);
-    }
-    n.io.cpu_io[0].ime = 0;
-    n.io.cpu_io[0].ie = 0;
-    n.arm9->halted = true;
-    n.gpu.set_frame_skip(true);
+    // What the ARM7 sends the ARM9 (the sound driver's replies) taken off its FIFO, as the stopped ARM9 would have: a
+    // full FIFO leaves the driver waiting for room with interrupts off, and the channels loop what they hold (a buzz).
+    for (int i = 0; i < 16 && !(n.bus.read16(ds::Cpu::ARM9, 0x04000184) & 0x100); i++) n.bus.read32(ds::Cpu::ARM9, 0x04100000);
+    // The shared work area's flag the ARM7's sound side waits on and the ARM9 clears each frame (pk_nds_music.cpp's
+    // releaseArm7Flag: the same byte in Platinum, HeartGold and Gen 5): cleared as the ARM9 would, or it spins for good.
+    u8* ram = n.bus.main_ram.get();
+    ram[0x027FFF96 & (n.bus.main_ram_size() - 1)] &= ~1;
     n.run_frame();
     {
         PkNdsSfxChannel bgmCh[16];
         if (readSpuChannels(n, bgmCh)) music.sfx.observeMusic(bgmCh);
     }
-    int got = resampleSpu(n.spu, music.in, music.pos, d->rate, out, maxFrames);
+    int got = resample(n.spu, music.in, music.pos, d->rate, out, maxFrames);
     if (music.gainStep > 0.f || music.gain < 1.f) {
+        // Ramped across the frame, so the fade has no steps.
         float from = music.gain, to = std::max(0.f, music.gain - music.gainStep);
         for (int i = 0; i < got; i++) {
             float g = from + (to - from) * i / std::max(1, got);

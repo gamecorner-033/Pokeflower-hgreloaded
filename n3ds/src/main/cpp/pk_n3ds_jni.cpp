@@ -198,6 +198,7 @@ public:
 std::mutex runMutex;                       // one game at a time
 std::atomic<bool> stopRun{false};
 std::atomic<bool> paused{false};
+std::atomic<bool> booting{false};          // run() holds surfaceMutex through the boot: touch() skips meanwhile
 std::mutex pauseMutex;
 std::condition_variable pauseCv;
 
@@ -279,28 +280,46 @@ void runReads(Core::System& system) {
     requestDone.notify_all();
 }
 
+// A state can't hold the game's async work (a file read on a worker thread: AsyncWakeUpCallback can't be serialized):
+// Azahar's own loop waits for it, and so do we, for at most this many passes of the run loop (~2 s) while the game runs.
+constexpr int ASYNC_WAITS = 120;
+int asyncWaits = 0;
+
 void runRequests(Core::System& system) {
     std::unique_lock lock(requestMutex);
     if (!requestPending) return;
     bool ok = false;
-    if (!saveStateRequest.empty()) {
-        const std::vector<u8> buffer = system.SaveStateBuffer();
-        if (FILE* f = std::fopen((saveStateRequest + ".tmp").c_str(), "wb")) {
-            ok = std::fwrite(buffer.data(), 1, buffer.size(), f) == buffer.size();
-            ok = (std::fclose(f) == 0) && ok;
-            ok = ok && std::rename((saveStateRequest + ".tmp").c_str(), saveStateRequest.c_str()) == 0;
+    if (system.KernelRunning() && system.Kernel().AreAsyncOperationsPending()) {
+        // Running: let RunLoop finish it. Paused (nothing finishes it then) or waited out: no state this time - a
+        // state taken now threw boost's archive_exception and aborted the app (Crashlytics, 1.7.0 beta 1: 15 crashes,
+        // 5 players, the resume state on HOME / sleep).
+        if (!paused && ++asyncWaits < ASYNC_WAITS) return;
+        PKLOG("state request skipped: the game's async work is still running");
+    } else try {
+        if (!saveStateRequest.empty()) {
+            const std::vector<u8> buffer = system.SaveStateBuffer();
+            if (FILE* f = std::fopen((saveStateRequest + ".tmp").c_str(), "wb")) {
+                ok = std::fwrite(buffer.data(), 1, buffer.size(), f) == buffer.size();
+                ok = (std::fclose(f) == 0) && ok;
+                ok = ok && std::rename((saveStateRequest + ".tmp").c_str(), saveStateRequest.c_str()) == 0;
+            }
+        } else if (!loadStateRequest.empty()) {
+            std::vector<u8> buffer;
+            if (FILE* f = std::fopen(loadStateRequest.c_str(), "rb")) {
+                std::fseek(f, 0, SEEK_END);
+                buffer.resize(std::ftell(f));
+                std::fseek(f, 0, SEEK_SET);
+                ok = std::fread(buffer.data(), 1, buffer.size(), f) == buffer.size();
+                std::fclose(f);
+            }
+            ok = ok && system.LoadStateBuffer(std::move(buffer));
         }
-    } else if (!loadStateRequest.empty()) {
-        std::vector<u8> buffer;
-        if (FILE* f = std::fopen(loadStateRequest.c_str(), "rb")) {
-            std::fseek(f, 0, SEEK_END);
-            buffer.resize(std::ftell(f));
-            std::fseek(f, 0, SEEK_SET);
-            ok = std::fread(buffer.data(), 1, buffer.size(), f) == buffer.size();
-            std::fclose(f);
-        }
-        ok = ok && system.LoadStateBuffer(std::move(buffer));
+    } catch (const std::exception& e) {
+        // Anything else a state can't hold: the request fails, the game goes on.
+        PKLOG("state request failed: %s", e.what());
+        ok = false;
     }
+    asyncWaits = 0;
     saveStateRequest.clear(), loadStateRequest.clear();
     requestOk = ok, requestPending = false;
     requestDone.notify_all();
@@ -388,7 +407,7 @@ JNIEXPORT void JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_setSurface(JNIEnv*
 
 // Boots path and runs it on this thread until stop(); returns Core::System::ResultStatus (0 = stopped normally).
 JNIEXPORT jint JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_run(JNIEnv* env, jclass, jstring jpath,
-                                                                 jint oneSurfaceLayout) {
+                                                                 jint oneSurfaceLayout, jboolean useSecond) {
     std::scoped_lock runLock(runMutex);
     const std::string path = nativePath(fromJava(env, jpath));
     auto& system = Core::System::GetInstance();
@@ -397,13 +416,19 @@ JNIEXPORT jint JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_run(JNIEnv* env, j
     // The surface lock is held through the boot (as Azahar's own front end does): a surface released meanwhile (the
     // screen waking, a lock screen closing) would leave Vulkan making its swapchain from a window that's gone. Vulkan
     // can't make one from no window either: wait for the main one, up to a few seconds.
+    booting = true; // before the lock: a touch() never queues behind the boot
     std::unique_lock surfaceLock(surfaceMutex);
     if (!surfaceCv.wait_for(surfaceLock, std::chrono::seconds(5), [] { return surfaces[0] != nullptr || stopRun; }) ||
         stopRun) {
+        booting = false;
         PKLOG("no surface to draw on: not started");
         return static_cast<jint>(Core::System::ResultStatus::ErrorNotInitialized);
     }
-    const bool two = surfaces[1] != nullptr;
+    // The second surface only when this game's session booted with one. A stopped session's views never clear their
+    // slots (the next game may own them by then), so [1] can still hold the last game's touch screen, long destroyed:
+    // a game started on one surface built its second window on that and Vulkan refused it (Crashlytics, 1.7.0: a
+    // SIGTRAP in CreateSurface as 3DS games started on the Thor, 9 players).
+    const bool two = useSecond && surfaces[1] != nullptr;
     // Two surfaces: the top screen alone on the main one, the touch screen alone on the second. One: both, the way the
     // app asks (DS LAYOUT's SIDE BY SIDE / LARGE + SMALL / STACKED as Azahar's SideScreen / LargeScreen / Default).
     Settings::values.layout_option = two ? Settings::LayoutOption::SingleScreen
@@ -419,8 +444,10 @@ JNIEXPORT jint JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_run(JNIEnv* env, j
     if (status != Core::System::ResultStatus::Success) {
         PKLOG("load failed: %d %s", static_cast<int>(status), system.GetStatusDetails().c_str());
         windows[0].reset(), windows[1].reset();
+        booting = false;
         return static_cast<jint>(status);
     }
+    booting = false;
     surfaceLock.unlock();
     u64 programId = 0;
     system.GetAppLoader().ReadProgramId(programId);
@@ -513,6 +540,8 @@ JNIEXPORT void JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_setStick(JNIEnv*, 
 // drew it (a touch outside the touch screen is ignored).
 JNIEXPORT void JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_touch(JNIEnv*, jclass, jint which, jint x, jint y,
                                                                    jint action) {
+    // From the UI thread: never waits out a boot (run() holds the lock through it, and there's no screen to touch yet).
+    if (booting) return;
     std::scoped_lock lock(surfaceMutex);
     if (which < 0 || which > 1 || !windows[which]) return;
     auto& w = *windows[which];
@@ -577,10 +606,21 @@ JNIEXPORT void JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_setSpeed(JNIEnv*, 
     Settings::values.frame_limit = static_cast<double>(std::max(percent, 0));
 }
 
+// SOUND > GAME VOLUME / MUTE GAME: the output's gain in thousandths (0 = silent), which the audio sink reads as it mixes.
+JNIEXPORT void JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_setVolume(JNIEnv*, jclass, jint thousandths) {
+    Settings::values.volume = static_cast<float>(std::clamp(thousandths, 0, 1000)) / 1000.0f;
+}
+
 // Frames presented on the main surface so far, and the game's frames a second (Azahar's own measure).
+// Never waits: run() holds surfaceMutex through a game's boot (seconds for a big cart's first one), and the start cover
+// polls this on the UI thread (Omega Ruby's first boot on the RP6 froze the app into an ANR). Mid-boot: the last count.
+std::atomic<jlong> lastFrames{0};
 JNIEXPORT jlong JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_frames(JNIEnv*, jclass) {
-    std::scoped_lock lock(surfaceMutex);
-    return windows[0] ? static_cast<jlong>(windows[0]->frames.load()) : 0;
+    std::unique_lock lock(surfaceMutex, std::try_to_lock);
+    if (!lock.owns_lock()) return lastFrames.load();
+    const jlong n = windows[0] ? static_cast<jlong>(windows[0]->frames.load()) : 0;
+    lastFrames = n;
+    return n;
 }
 
 JNIEXPORT jdouble JNICALL Java_com_pokedaisy_app_n3ds_N3dsNative_gameFps(JNIEnv*, jclass) {

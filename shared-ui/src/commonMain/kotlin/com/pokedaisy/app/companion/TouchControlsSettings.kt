@@ -156,32 +156,58 @@ data class TouchPlace(
 }
 
 /** The player's own layout for one orientation: the controls they moved, resized or hid (the rest follow the preset). */
-data class TouchLayout(val places: Map<TouchButton, TouchPlace> = emptyMap()) {
-    val isEmpty get() = places.isEmpty()
+data class TouchLayout(
+    val places: Map<TouchButton, TouchPlace> = emptyMap(),
+    /** A DS game's own A, B, X and Y ([DS_OWN]): the DS preset puts them in a diamond of its own, so a GBA game's moved
+     * B dropped among them out of place, and fixing it there moved it in the GBA games too (Discord, 2026-12-04). */
+    val ds: Map<TouchButton, TouchPlace> = emptyMap(),
+) {
+    val isEmpty get() = places.isEmpty() && ds.isEmpty()
 
-    /** Stored as `NAME:ax,dx,ay,dy,scale,hidden;...` ([com.pokedaisy.app.Prefs.touchLayoutFor]). */
-    fun encode(): String = places.entries.joinToString(";") { (b, p) ->
-        "${b.name}:${p.ax.ordinal},${p.dx.toDouble().fixed(1)},${p.ay.ordinal},${p.dy.toDouble().fixed(1)}," +
-            "${p.scale.toDouble().fixed(2)},${if (p.hidden) 1 else 0}"
-    }
+    /** The places a game uses: a DS game's A, B, X and Y from [ds] alone (the preset's until moved in a DS game). */
+    fun forGame(dsGame: Boolean): Map<TouchButton, TouchPlace> =
+        if (!dsGame) places else places.filterKeys { it !in DS_OWN } + ds
+
+    /** [game] ([forGame]'s, edited) put back: in a DS game its A, B, X and Y go to [ds], the rest are shared. */
+    fun withGame(dsGame: Boolean, game: Map<TouchButton, TouchPlace>): TouchLayout =
+        if (!dsGame) copy(places = game)
+        else TouchLayout(places.filterKeys { it in DS_OWN } + game.filterKeys { it !in DS_OWN }, game.filterKeys { it in DS_OWN })
+
+    /** Stored as `NAME:ax,dx,ay,dy,scale,hidden;...`, a DS game's own as `DS_NAME:...` ([com.pokedaisy.app.Prefs.touchLayoutFor]). */
+    fun encode(): String = (places.entries.map { it.key.name to it.value } + ds.entries.map { DS_PREFIX + it.key.name to it.value })
+        .joinToString(";") { (name, p) ->
+            "$name:${p.ax.ordinal},${p.dx.toDouble().fixed(1)},${p.ay.ordinal},${p.dy.toDouble().fixed(1)}," +
+                "${p.scale.toDouble().fixed(2)},${if (p.hidden) 1 else 0}"
+        }
 
     companion object {
         fun decode(s: String?): TouchLayout {
             if (s.isNullOrBlank()) return TouchLayout()
             val anchors = TouchPlace.Anchor.entries
-            return TouchLayout(s.split(';').mapNotNull { part ->
-                val (name, v) = part.split(':', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+            val read = s.split(';').mapNotNull { part ->
+                val (key, v) = part.split(':', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+                val dsOwn = key.startsWith(DS_PREFIX)
+                val name = key.removePrefix(DS_PREFIX)
                 val b = TouchButton.entries.firstOrNull { it.name == name } ?: return@mapNotNull null
+                if (dsOwn && b !in DS_OWN) return@mapNotNull null
                 val f = v.split(',')
                 if (f.size < 6) return@mapNotNull null
                 runCatching {
-                    b to TouchPlace(
+                    Triple(dsOwn, b, TouchPlace(
                         anchors[f[0].toInt()], f[1].toFloat(), anchors[f[2].toInt()], f[3].toFloat(),
                         f[4].toFloat().coerceIn(MIN_SCALE, MAX_SCALE), f[5] == "1",
-                    )
+                    ))
                 }.getOrNull()
-            }.toMap())
+            }
+            return TouchLayout(
+                read.filter { !it.first }.associate { it.second to it.third },
+                read.filter { it.first }.associate { it.second to it.third },
+            )
         }
+
+        /** The buttons a DS game places on its own ([ds]). */
+        val DS_OWN = setOf(TouchButton.A, TouchButton.B, TouchButton.X, TouchButton.Y)
+        private const val DS_PREFIX = "DS_"
 
         /** A control's own size in EDIT LAYOUT: from half to twice SIZE's. */
         const val MIN_SCALE = 0.5f
@@ -233,13 +259,15 @@ data class TouchControlsStyle(
     /** LAYOUT: the player's layout [i] in use. */
     fun pickCustom(i: Int): TouchControlsStyle {
         val c = customs.getOrNull(i) ?: return this
-        return copy(useCustom = true, customIndex = i, portrait = c.portrait, landscape = c.landscape)
+        // Its own preset back: its buttons keep that preset's sizes (a player's report: made on one preset, picked again
+        // after another, its buttons came out the other's size, on top of each other).
+        return copy(useCustom = true, customIndex = i, portrait = c.portrait, landscape = c.landscape, preset = c.preset ?: preset)
     }
 
     /** A new layout of the player's ("MY LAYOUT 2"), empty (the preset's places until EDIT LAYOUT moves them), in use. */
     fun newCustom(): TouchControlsStyle {
-        val list = customs.ifEmpty { if (portrait.isEmpty && landscape.isEmpty) emptyList() else listOf(TouchCustom(customName(emptyList()), portrait, landscape)) }
-        val added = list + TouchCustom(customName(list), TouchLayout(), TouchLayout())
+        val list = customs.ifEmpty { if (portrait.isEmpty && landscape.isEmpty) emptyList() else listOf(TouchCustom(customName(emptyList()), portrait, landscape, preset)) }
+        val added = list + TouchCustom(customName(list), TouchLayout(), TouchLayout(), preset)
         return copy(customs = added).pickCustom(added.size - 1)
     }
 
@@ -273,10 +301,12 @@ data class TouchControlsStyle(
     /** EDIT LAYOUT's DONE: [layout] for this orientation of the layout in use (a new one of the player's when LAYOUT was
      * a preset: a preset is never written over, nor is another layout). */
     fun withLayout(portrait: Boolean, layout: TouchLayout): TouchControlsStyle {
-        val base = if (useCustom && customs.isNotEmpty()) this else if (useCustom) copy(customs = listOf(TouchCustom(customName(emptyList()), this.portrait, landscape)), customIndex = 0) else newCustom()
+        val base = if (useCustom && customs.isNotEmpty()) this else if (useCustom) copy(customs = listOf(TouchCustom(customName(emptyList()), this.portrait, landscape, preset)), customIndex = 0) else newCustom()
         val edited = if (portrait) base.copy(portrait = layout) else base.copy(landscape = layout)
         val i = edited.customIndex
-        return edited.copy(useCustom = true, customs = edited.customs.mapIndexed { j, c -> if (j == i) c.copy(portrait = edited.portrait, landscape = edited.landscape) else c })
+        return edited.copy(useCustom = true, customs = edited.customs.mapIndexed { j, c ->
+            if (j == i) c.copy(portrait = edited.portrait, landscape = edited.landscape, preset = c.preset ?: edited.preset) else c
+        })
     }
     /** Whether EDIT LAYOUT has saved anything (a layout of the player's can be picked). */
     val hasCustom get() = customs.isNotEmpty() || !portrait.isEmpty || !landscape.isEmpty
@@ -325,8 +355,9 @@ data class TouchStage(
     val ds: Boolean = false,
 )
 
-/** One of the player's touch layouts (TOUCH CONTROLS > LAYOUT): its name and its places upright and sideways. */
-data class TouchCustom(val name: String, val portrait: TouchLayout, val landscape: TouchLayout)
+/** One of the player's touch layouts (TOUCH CONTROLS > LAYOUT): its name and its places upright and sideways. [preset]:
+ * the preset it was made on, whose sizes its buttons keep (null: saved before it was kept, the preset picked now). */
+data class TouchCustom(val name: String, val portrait: TouchLayout, val landscape: TouchLayout, val preset: TouchPreset? = null)
 
 /** A new layout's name: "MY LAYOUT" and the first number free among [taken]'s. */
 fun customName(taken: List<TouchCustom>): String = customLayoutName(taken.map { it.name })

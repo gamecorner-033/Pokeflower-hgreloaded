@@ -38,6 +38,7 @@ object WhatsNew {
     /** Newest first. */
     val RELEASES: List<Notes> by lazy {
         listOf(
+            NOTES_1_7_1,
             NOTES_1_7_0,
             hotfix(
                 "1.6.2.2", NOTES_1_6_2,
@@ -50,6 +51,37 @@ object WhatsNew {
         ) + OLDER
     }
 
+    private val NOTES_1_7_1 = Notes(
+        "1.7.1",
+        listOf(
+            Section(
+                NEW,
+                listOf(
+                    "New games: Royal Sapphire, Hasep, Azoth, Pisces, Super Dark Worship, Platinum Emerald, FireRed & LeafGreen+, Shin Pokémon Red and Blue, Following Platinum and Following Renegade Platinum.",
+                    "Battle numbers: how much of the foe's HP each move takes, the hits it needs, who moves first, the BEST move and each ball's CATCH chance.",
+                    "BATTLE COACH and UNDO TURN: advice on your turn's screen, hold a move to see how the turn ends, and take back a turn you regret.",
+                    "3DS games: MAP, DEX, GUIDE with NEXT BOSS, BOXES and CARD tabs, IVs and EVs in the summary, GAME SPEED and 3DS RESOLUTION.",
+                    "DS games: a BOXES tab, the DEX's AREA, LEVEL CAP, SOFT RESET in the QUICK MENU and STEADY music on DSperate.",
+                    "RANDOMIZE and GAME KITS: make a shuffled new run of your own game, and get the official kits, both in TOOLS.",
+                    "HUD WINGS: your party, the minimap and the battle's matchup fill the black bars beside the game.",
+                    "AREA maps and MAP ITEMS: towns, routes and every building in the GBA games, with the items to find there.",
+                    "EXPAND: about twenty more hacks, and AUTO ZOOM picks what text, menus and battles do with your zoom.",
+                    "QUALITY OF LIFE: INSTANT TEXT, REUSABLE TMS, NO HMS NEEDED and EXP SHARE in many more hacks, and QUICK HATCH and WILD PIN in more games.",
+                    "Languages: the whole app in Simplified Chinese, and Black's Russian translation in pixel letters.",
+                    "Saves: EXPORT SAVE in a game's menu copies its save out, and 3DS DATA picks where 3DS games keep theirs.",
+                ),
+            ),
+            Section(
+                FIXES,
+                listOf(
+                    "Smoother play: 1x no longer turns choppy after a while on the Retroid Pocket Nova and similar devices, and SMOOTHING works on Mali GPUs.",
+                    "DS and 3DS: no white screen on Intel Chromebooks, BananaDS no longer crashes as a game starts, and X and Y Legacy build on phones with less memory.",
+                    "Freezes: none in the library while it reads your folders, none after fishing from the bag in Red, Blue and Yellow, and a patch too big for your device says so.",
+                ),
+            ),
+        ),
+    )
+
     private val NOTES_1_7_0 = Notes(
         "1.7.0",
         listOf(
@@ -59,14 +91,16 @@ object WhatsNew {
                     "3DS games: Pokémon X, Y, Omega Ruby, Alpha Sapphire, Sun and Moon, with their party, bag and map on the companion.",
                     "Mystery Dungeon: Red Rescue Team and Explorers of Sky, Time and Darkness, with TEAM, DUNGEON and JOBS.",
                     "New games: Boundless Black 2, Generation 3 Evolved, Heart and Soul Legends and Green in English.",
-                    "VIEW MODERN: a new look after the newer games, on every screen.",
-                    "CUSTOMIZE: set up your look step by step, with a live preview.",
-                    "MY LOOK: your own themes, pictures, moving backgrounds and fonts.",
+                    "VIEW MODERN and CUSTOMIZE: a new look after the newer games, set up step by step.",
+                    "MY LOOK: your own themes, pictures, moving backgrounds and fonts, and a snowy CHRISTMAS theme.",
                     "HOME tab: your party, map and trainer at a glance, with shortcuts to every tab.",
                     "SHINY HUNT and SPOILERS: count your hunts, and keep what's ahead hidden.",
+                    "Backups and AUTO STATE: your save backed up and your resume point kept while you play.",
+                    "BUILT-IN CHEATS: infinite HP and PP and max money in GBA games, and DS cheat databases.",
+                    "Battle INFO and GUIDE: how much HP each move takes, and every boss's team.",
                     "MISSIONS: Unbound's mission log and the quest menus of other hacks.",
                     "Save editor: ROM hacks' saves, PAL PARK, POKé TRANSFER and your whole COLLECTION.",
-                    "PATCH A ROM: .xdelta patches too, and X and Y Legacy made from your own games.",
+                    "PATCH A ROM: .xdelta, IPS and UPS patches, and X and Y Legacy made from your own games.",
                     "Bug reports and offline achievements: SEND A BUG REPORT in SETTINGS, and RetroAchievements offline through RAOfflineProxy.",
                 ),
             ),
@@ -74,8 +108,6 @@ object WhatsNew {
                 FIXES,
                 listOf(
                     "Starting a game: its name and a spinner show until it's up, instead of a frozen screen.",
-                    "3DS games: switching from one to another no longer gets stuck or freezes the app.",
-                    "Library: R3 changes the size of the games, and 3DS games have their own colour.",
                 ),
             ),
         ),

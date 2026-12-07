@@ -1,11 +1,5 @@
 package com.pokedaisy.app.companion.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -53,6 +47,7 @@ import com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_BAG_OPEN
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_MOVE_SELECT
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_PARTY_OPEN
+import com.pokedaisy.app.companion.data.BATTLE_POS_PLAYER_RIGHT
 import com.pokedaisy.app.companion.data.GameKind
 import com.pokedaisy.app.companion.data.isN3ds
 import com.pokedaisy.app.companion.data.MoveView
@@ -84,6 +79,9 @@ class DsBattleMenuState {
     var moveCursor by mutableIntStateOf(0)
     /** Remembers each active Pokémon's last used move slot (0-3) so FIGHT highlights it instead of resetting to 0. */
     private val lastMoveByMon = HashMap<Int, Int>()
+    /** Whose move [moveCursor] is (species and personality of the battler out), null outside a battle: the moves open on
+     * the one last picked while the same Pokemon stays out, as the game's own cursor does (it forgets on a send out). */
+    var moveFor: Any? = null
     /** Pokemon X / Y's actions: FIGHT over BAG, RUN, POKéMON in a row ([XyBattleCorner]). */
     internal var xy = false
 
@@ -106,6 +104,13 @@ class DsBattleMenuState {
             saved != null && moveEnabled(saved) -> saved
             else -> (0..3).firstOrNull { moveEnabled(it) } ?: 0
         }
+    }
+
+    /** The moves open for [lead] (null: outside a battle) with [count] moves: on the one last picked if the same Pokemon
+     * is still out and that move is still there, else on the first. */
+    fun openMoves(lead: Any?, count: Int) {
+        if (lead == null || moveFor != lead || moveCursor >= count) moveCursor = 0
+        moveFor = lead
     }
 
     /** A button while the menu is up: true = it's the menu's (kept from the game). */
@@ -219,9 +224,12 @@ fun DsBattleMenu(
         input == BATTLE_INPUT_MOVE_SELECT -> 2
         else -> 0
     }
-    val moves = snapshot.battlePlayer.getOrNull(0)?.moves.orEmpty().take(4).map { if (hints) it else it.copy(vs = emptyList()) }
+    // The battler the game is asking: in a double battle the second once the first has picked (battlePlayer is left, right).
+    val asking = snapshot.battlePlayer.getOrNull(if (snapshot.battleActiveBattler == BATTLE_POS_PLAYER_RIGHT) 1 else 0)
+        ?: snapshot.battlePlayer.getOrNull(0)
+    val moves = asking?.moves.orEmpty().take(4).map { if (hints) it else it.copy(vs = emptyList()) }
     // The game asks by the nickname: the battler's from the party (species, level and HP alike), else its species.
-    val battler = snapshot.battlePlayer.getOrNull(0)?.let { b ->
+    val battler = asking?.let { b ->
         snapshot.party.firstOrNull { it.species == b.species && it.level == b.level && it.hp == b.hp }?.shownName ?: b.name
     }.orEmpty()
     val wild = snapshot.enemyParty.isEmpty()
@@ -234,7 +242,14 @@ fun DsBattleMenu(
     val activeMon = snapshot.battlePlayer.getOrNull(0)
     val activeMonKey = activeMon?.let { (it.species shl 8) xor it.level } ?: 0
     val quickBall = if (wild) battleInput?.lastBall else null
+    val lead = asking
+    val leadKey = if (!snapshot.inBattle || lead == null) null else lead.species to lead.personality
     SideEffect {
+        if (leadKey == null) state.moveFor = null
+        if (state.mode != mode) {
+            if (mode == 2) state.openMoves(leadKey, moves.size)
+            state.mode = mode
+        }
         state.actionEnabled = { it != 3 || wild }
         state.moveEnabled = { moves.getOrNull(it)?.let { m -> m.pp > 0 } == true }
         if (state.mode != mode) {
@@ -268,17 +283,18 @@ fun DsBattleMenu(
     val m = rememberGbaTextMetrics(TEXT_SCALE)
     val u = rememberGbaTextMetrics().u
     // HeartGold's cursor breathes out and back a pixel at a time.
-    val pulse by rememberInfiniteTransition(label = "dsCursor").animateFloat(
-        0f, PULSE_PX + 0.99f, infiniteRepeatable(tween(PULSE_MS, easing = LinearEasing), RepeatMode.Reverse), label = "dsCursorPulse",
-    )
-    val step = kotlin.math.floor(pulse)
+    val step = rememberDsCursorPulse()
     if (look == DsLook.XY) {
         // Pokemon X / Y: the game's own buttons in the picture's bottom-right corner, nothing behind them - gone while the
         // bag or the party floats in (the corner is drawn over that window).
-        if (holding || !active) return
-        // (Its cursor breathes smoothly: the pulse eased, 0 .. 1.)
-        val breath = (0.5f - 0.5f * kotlin.math.cos(kotlin.math.PI.toFloat() * pulse / (PULSE_PX + 0.99f)))
-        XyBattleCorner(state, picture, shownMode, idle, moves, snapshot.battlePlayer.getOrNull(0)?.iconAsset, breath, power = hints)
+        if (holding || !active) { SideEffect { reportArea(null) }; return }
+        // (Its cursor breathes smoothly: the pulse eased, 0 .. 1, 15 steps a second.)
+        val pulse by rememberLoopPhase(PULSE_MS, PULSE_MS / 66, reverse = true)
+        val breath = (0.5f - 0.5f * kotlin.math.cos(kotlin.math.PI.toFloat() * pulse))
+        // Its box to the touch controls, as the DS strip's: their buttons under it step aside (on a phone FIGHT / BAG / RUN /
+        // POKEMON sat over A, B, X, Y and START: a player's report, 1.7.0 beta 1).
+        XyBattleCorner(state, picture, shownMode, idle, moves, asking?.iconAsset, breath, power = hints,
+            modifier = if (tapping) Modifier.onGloballyPositioned { reportArea(it.boundsInWindow()) } else Modifier)
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -475,10 +491,10 @@ private const val LEAVE_MS = 1000L
 /** The DS cursors' pulse in whole pixels (0 .. [PULSE_PX]), breathing out and back: for the companion's battle buttons. */
 @Composable
 internal fun rememberDsCursorPulse(max: Int = PULSE_PX): Float {
-    val pulse by rememberInfiniteTransition(label = "dsCursor").animateFloat(
-        0f, max + 0.99f, infiniteRepeatable(tween(PULSE_MS, easing = LinearEasing), RepeatMode.Reverse), label = "dsCursorPulse",
-    )
-    return kotlin.math.floor(pulse)
+    // Each way in max + 1 whole-pixel steps, the end ones held twice as long (out 0 1 2 2 1 0, as a reversed loop floors).
+    val steps by rememberSteps(PULSE_MS / (max + 1))
+    val i = (steps % (2 * (max + 1))).toInt()
+    return (if (i <= max) i else 2 * max + 1 - i).toFloat()
 }
 
 /** The cursor's pulse: out this many GBA pixels and back over [PULSE_MS] each way. */

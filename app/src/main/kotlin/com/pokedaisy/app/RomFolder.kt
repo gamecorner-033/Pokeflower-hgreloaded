@@ -55,7 +55,10 @@ object RomFolder {
         val kit: Boolean = false,
         val officialKit: Boolean = false,
     ) {
-        val listed get() = supported || partial || tryable || pokemon
+        // A blocked game is listed too, BLOCKED over its name: it still plays as a plain game, and its saves and
+        // backups stay in reach. Left out ("X"), it vanished from a linked folder (Discord / Reddit, 2026-12-03: a
+        // Recharged Yellow player couldn't find the game or its save and lost the run in another emulator).
+        val listed get() = supported || partial || tryable || pokemon || blocked
     }
 
     private fun entryOf(size: Long, modified: Long, f: File): Entry {
@@ -87,18 +90,18 @@ object RomFolder {
         // Only a listed copy stands in for the linked file: a hidden one used to hide that file too.
         val names = imported.mapTo(HashSet()) { it.name }
         val linked = found(context, prefs).filter { it.name !in names }
-        return (imported + linked)
-            .sortedWith(byLabel(context, prefs))
+        return (imported + linked).sortedByLabel(context, prefs)
     }
 
     /** The hidden ROMs that are still there to show again (imported or in a linked folder). */
     fun hiddenRoms(context: Context, prefs: Prefs): List<File> =
-        prefs.hiddenRoms.map(::File).filter { it.isFile }.sortedWith(byLabel(context, prefs))
+        prefs.hiddenRoms.map(::File).filter { it.isFile }.sortedByLabel(context, prefs)
 
-    /** Alphabetical by the library's names, accents aside ("Pokemon" next to "Pokémon"). */
-    private fun byLabel(context: Context, prefs: Prefs): Comparator<File> {
+    /** Alphabetical by the library's names, accents aside ("Pokemon" next to "Pokémon"). Each name is looked up once (a
+     * comparator asking for both sides' names did it n log n times, two file stats each). */
+    private fun List<File>.sortedByLabel(context: Context, prefs: Prefs): List<File> {
         val collator = java.text.Collator.getInstance().apply { strength = java.text.Collator.PRIMARY }
-        return compareBy(collator) { GameTitles.label(context, prefs, it) }
+        return map { it to collator.getCollationKey(GameTitles.label(context, prefs, it)) }.sortedBy { it.second }.map { it.first }
     }
 
     private fun importedRoms(context: Context): List<File> =
@@ -166,10 +169,13 @@ object RomFolder {
      * Walks the linked folders and checks every new or changed ROM file. Blocking
      * (may hash several 32 MB files) - never on the UI thread. [onProgress] gets
      * (checked, total) as it goes. A folder that can't be read (no All files
-     * access, SD card out) keeps its games from the scan before.
+     * access, SD card out) keeps its games from the scan before. [onSaved] runs (on the scan's thread) each time a long
+     * scan has saved what it checked so far, so the library can list those games before the scan ends.
      */
     @Synchronized
-    fun scan(context: Context, prefs: Prefs, onProgress: (Int, Int) -> Unit = { _, _ -> }): ScanResult {
+    fun scan(
+        context: Context, prefs: Prefs, onSaved: () -> Unit = {}, onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): ScanResult {
         val folders = prefs.romsFolders
         if (folders.isEmpty()) return ScanResult(emptyList(), 0, 0)
         val (roots, unreadable) = folders.map(::File).partition { it.listFiles() != null }
@@ -198,6 +204,7 @@ object RomFolder {
             if (cached == null && System.nanoTime() - savedAt > PARTIAL_SAVE_NANOS) {
                 save(context, LinkedHashMap(old).apply { putAll(fresh) })
                 savedAt = System.nanoTime()
+                onSaved()
             }
             onProgress(i + 1, candidates.size)
         }
@@ -278,7 +285,12 @@ object RomFolder {
     fun useBestEffortStore(context: Context) {
         val app = context.applicationContext
         com.pokedaisy.app.companion.data.BestEffortStore.dir = app.filesDir.toOkioPath()
-        com.pokedaisy.app.companion.data.BestEffortStore.onChanged = { forgetUnsupported(app) }
+        com.pokedaisy.app.companion.data.BestEffortStore.onChanged = {
+            // Never on the UI thread: a running scan holds the lock while it hashes ROMs (see [forgetLater]).
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                Thread({ runCatching { forgetUnsupported(app) } }, "pokedaisy-rom-forget").start()
+            } else forgetUnsupported(app)
+        }
     }
 
     /** [forget] on a thread of its own: a running [scan] holds the lock while it hashes ROMs, and REMOVE waiting for it
@@ -307,7 +319,9 @@ object RomFolder {
         (listOf("pokemon") + TelemetrySampler.SUPPORTED_HACK_SHA1S.sorted() + TelemetrySampler.SUPPORTED_GB_SHA1S.sorted() +
             com.pokedaisy.app.companion.data.RETAIL_DUMPS.map { it.sha1 } +
             TelemetrySampler.NDS_GAMES.map { (code, rev) -> "$code:$rev" }.sorted() +
-            com.pokedaisy.app.companion.data.OriginHeartGold.V4_0_3_EN_RC8_SHA1).hashCode(),
+            com.pokedaisy.app.companion.data.OriginHeartGold.V4_0_3_EN_RC8_SHA1 +
+            // Hasep by its table (RomSupportClassifier), so a Hasep ROM turned away before is read again.
+            "hasep:${com.pokedaisy.app.companion.data.HasepSymbols.FORMAT_VERSION}.${com.pokedaisy.app.companion.data.HasepSymbols.LAYOUT_VERSION}").hashCode(),
     )
 
     /** Which games were blocked when the cache was written ([com.pokedaisy.app.companion.data.BlockedGames]): a newly
@@ -317,11 +331,23 @@ object RomFolder {
     private fun load(context: Context): Map<String, Entry> {
         val f = cacheFile(context)
         if (!f.isFile) return emptyMap()
-        return runCatching { parseCache(f.readLines()) }.getOrDefault(emptyMap())
+        // Read again only when the file (or what its answers depend on) changed: the library asked for it several times
+        // each time it came back, every time parsing the whole file on the UI thread.
+        val stamp = "${f.length()}:${f.lastModified()}:${com.pokedaisy.app.companion.kits.GameKitRegistry.enabled}:${com.pokedaisy.app.companion.data.BlockedGames.stamp}"
+        loaded?.takeIf { it.first == stamp }?.let { return it.second }
+        return runCatching { parseCache(f.readLines()) }.getOrDefault(emptyMap()).also { loaded = stamp to it }
     }
+
+    /** [load]'s last answer and the file stamp it was read at; [save] drops it (a rewrite within the clock's second keeps
+     * the time). */
+    @Volatile private var loaded: Pair<String, Map<String, Entry>>? = null
 
     /** The paths [load] keeps from a cache file's [lines], for tests: which answers stand after an app update. */
     internal fun cachedPaths(lines: List<String>): Set<String> = parseCache(lines).keys
+
+    /** The paths a cache file's [lines] list in the library, after this version's header lines (tests). */
+    internal fun listedPaths(lines: List<String>): Set<String> =
+        parseCache(listOf(SUPPORTED, BLOCKED) + lines).filterValues { it.listed }.keys
 
     private fun parseCache(lines: List<String>): Map<String, Entry> {
         // Written before a game got its companion (an app update): only SUPPORTED answers still stand.
@@ -342,15 +368,19 @@ object RomFolder {
             // An archive listed as another Pokémon game ("N") before such a listing needed a ROM of ours inside it (a
             // zipped N64 game showed under GBA) is checked once more; one checked since is "Z".
             val oldArchive = p[3] == "N" && RomArchive.isArchive(File(p[0]))
+            // A 3DS cart left out ("U") is read again: a Pokemon cart is listed by its header now (an encrypted dump
+            // went missing); its header is two small reads.
+            val unlisted3ds = p[3] == "U" && p[0].substringAfterLast('.').lowercase() in com.pokedaisy.app.n3ds.N3dsCart.EXTENSIONS
             p[0] to Entry(
                 size, modified, p[3] == "1" || p[3] == "M" || p[3] == "B" || p[3] == "K" || p[3] == "O", partial = p[3] == "P", matched = p[3] == "M",
-                tryable = p[3] == "T", pokemon = p[3] == "N" || p[3] == "Z", legacy = p[3] == "0" || oldArchive,
+                tryable = p[3] == "T", pokemon = p[3] == "N" || p[3] == "Z", legacy = p[3] == "0" || oldArchive || unlisted3ds,
                 blocked = p[3] == "B" || p[3] == "X", kit = p[3] == "K" || p[3] == "O", officialKit = p[3] == "O",
             )
         }.toMap()
     }
 
     private fun save(context: Context, entries: Map<String, Entry>) {
+        loaded = null
         val f = cacheFile(context)
         val tmp = File(f.parentFile, "${f.name}.tmp")
         runCatching {

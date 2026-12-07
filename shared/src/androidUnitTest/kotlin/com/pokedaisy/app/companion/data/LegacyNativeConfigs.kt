@@ -91,6 +91,7 @@ val LEGACY_NATIVE_FIRERED_REV1 = LEGACY_NATIVE_FIRERED_REV0.copy(
     battleStructPtr = 0x02023FE8L,
     monToSwitchIntoOff = 0x5C, // include/battle.h struct BattleStruct (field_78 lands at 0x78)
     trainerCard = TRAINER_CARD_FIRERED,
+    summaryScreen = 0x0203B140L, summaryFireRed = true,
 )
 
 // CFRU is on rev 0; icons via UnboundIconSource. Tier C (PLAN.md)
@@ -212,6 +213,7 @@ val LEGACY_NATIVE_UNBOUND_IT = LEGACY_NATIVE_UNBOUND_WITH_DEX.copy(
 // independently since a future hack could easily have this asymmetry the
 // other way around.
 val LEGACY_NATIVE_GAIA_V3_2 = LEGACY_NATIVE_FIRERED_REV0.copy(
+    enemyParty = 0x0202402CL,
     pokemonStoragePtr = 0x03005010L, pcStorage = PLAIN_PC_STORAGE,
     itemDescs = vanillaItems(0x083DB028L), // retail's address, its own text
     monIconTable = 0x0872A86CL,
@@ -251,6 +253,7 @@ val LEGACY_NATIVE_GAIA_V3_2 = LEGACY_NATIVE_FIRERED_REV0.copy(
 // still vanilla's. Inheriting rev 0's read species past 411 off the end of
 // vanilla's tables - the broken party / bag sprites.
 val LEGACY_NATIVE_RADICAL_RED_V4_1 = LEGACY_NATIVE_FIRERED_REV0.copy(
+    enemyParty = 0x0202402CL,
     pokemonStoragePtr = 0x03005010L, pcStorage = RADICAL_RED_PC_STORAGE,
     // Repointed by CFRU; indexed by slot, as the game's ItemId_GetDescription does.
     itemDescs = vanillaItems(0x093C0000L),
@@ -276,6 +279,7 @@ val LEGACY_NATIVE_RADICAL_RED_V4_1 = LEGACY_NATIVE_FIRERED_REV0.copy(
 // tables were (find a still-byte-identical helper function, read its literal
 // pool) rather than guessing again.
 val LEGACY_NATIVE_ODYSSEY = LEGACY_NATIVE_FIRERED_REV0.copy(
+    enemyParty = 0x0202402CL,
     pokemonStoragePtr = 0x03005010L, pcStorage = PLAIN_PC_STORAGE,
     pokedex = POKEDEX_ODYSSEY, guideTables = GUIDE_TABLES_ODYSSEY, itemDescs = vanillaItems(0x083DB028L),
     // FireRed's battle menu cursors (CFRU), checked headless like Unbound's (odyssey_battle's README).
@@ -437,6 +441,7 @@ val LEGACY_NATIVE_LEAFGREEN_REV1 = LEGACY_NATIVE_FIRERED_REV1.copy(
     pokemonStoragePtr = 0x03005010L,
     itemDescs = vanillaItems(0x083DAED4L),
     actionCursor = 0, moveCursor = 0, // FireRed's, probably, but not checked on LeafGreen yet
+    summaryScreen = 0,
     monIconTable = 0x083D364CL,
     monIconPaletteIndices = 0x083D3D2CL,
     monIconPaletteTable = 0x083D3EE4L,
@@ -563,6 +568,8 @@ val LEGACY_NATIVE_SAPPHIRE = LEGACY_NATIVE_RUBY.copy(
 // Types use newer expansion ids (Fire = 11), so HnS has its own tables
 // (*Hns.kt, scripts/gen_expansion_tables.py). Touch battle input: not derived.
 val LEGACY_NATIVE_HEART_AND_SOUL = LEGACY_NATIVE_EMERALD.copy(
+    movesInfoBase = 0x087B5C68L,
+    movesInfoStride = 0x44,
     // gItemsInfo: 0x2C-byte entries, the description pointer 8 bytes before the name's.
     itemDescs = ItemDescTable(0x0878EFD4L, 0x2C, -8),
     playerParty = 0x02034764L,
@@ -627,6 +634,8 @@ val LEGACY_NATIVE_HEART_AND_SOUL = LEGACY_NATIVE_EMERALD.copy(
 )
 
 val LEGACY_NATIVE_LAZARUS = LEGACY_NATIVE_EMERALD.copy(
+    movesInfoBase = 0x088CFAC8L,
+    movesInfoStride = 0x34,
     // gItemsInfo: 0x50-byte entries, inline names, the description pointer 8 bytes before.
     itemDescs = ItemDescTable(0x0886855CL, 0x50, -8),
     guideTables = GUIDE_TABLES_LAZARUS,
@@ -676,6 +685,8 @@ val LEGACY_NATIVE_LAZARUS = LEGACY_NATIVE_EMERALD.copy(
 )
 
 val LEGACY_NATIVE_SOULGOLD = LEGACY_NATIVE_EMERALD.copy(
+    movesInfoBase = 0x08776778L,
+    movesInfoStride = 0x48,
     // gItemsInfo: 0x2C-byte entries, the description pointer 8 bytes before the name's.
     itemDescs = ItemDescTable(0x087520A0L, 0x2C, -8),
     playerParty = 0x0203901CL,
@@ -749,6 +760,7 @@ val LEGACY_NATIVE_SOULGOLD = LEGACY_NATIVE_EMERALD.copy(
 // ROM tables shifted a few KB - their contents are v1.1.4's but TM75 (Agility,
 // was Swords Dance; see ActiveTables' soulGoldV12).
 val LEGACY_NATIVE_SOULGOLD_V1_2 = LEGACY_NATIVE_SOULGOLD.copy(
+    movesInfoBase = 0L,
     itemDescs = ItemDescTable(0x08753834L, 0x2C, -8), // its own TM75 text included
     guideTables = GUIDE_TABLES_SOULGOLD_V1_2,
     playerParty = 0x02039024L,
@@ -969,6 +981,8 @@ val LEGACY_NATIVE_EMERALD_ROGUE = LEGACY_NATIVE_EMERALD.copy(
 // HandleInputChooseTarget 0x0805CF85 by code (the move handler's pool; it returns
 // to the move handler on B). gPartyMenu 0x02019964, Emerald's list (DOWN walks it).
 val LEGACY_NATIVE_EMERALD_SEAGLASS = LEGACY_NATIVE_EMERALD.copy(
+    movesInfoBase = 0x086D29E0L,
+    movesInfoStride = 0x38,
     // gItemsInfo: 0x54-byte entries, inline names, the description pointer 8 bytes before.
     itemDescs = ItemDescTable(0x0867E77CL, 0x54, -8),
     guideTables = GUIDE_TABLES_SEAGLASS,
@@ -1203,6 +1217,8 @@ val LEGACY_NATIVE_GLAZED = LEGACY_NATIVE_EMERALD.copy(
 )
 
 val LEGACY_NATIVE_IMPERIUM = LEGACY_NATIVE_EMERALD.copy(
+    movesInfoBase = 0x08704A74L,
+    movesInfoStride = 0x34,
     // gItemsInfo: 0x50-byte entries, inline names, the description pointer 8 bytes before.
     itemDescs = ItemDescTable(0x086C7A78L, 0x50, -8),
     playerParty = 0x020375F8L,
@@ -1383,6 +1399,8 @@ val LEGACY_NATIVE_QUETZAL_V1 = LEGACY_NATIVE_QUETZAL.copy(
     pokedex = POKEDEX_QUETZAL_V1,
     guideTables = GUIDE_TABLES_QUETZAL_V1,
     quetzalV1 = true,
+    teraMaskOff = 0x261,
+    teraTypeOff = 0x1F,
 )
 
 val LEGACY_NATIVE_QUETZAL_ES_V1 = LEGACY_NATIVE_QUETZAL_ES.copy(
@@ -1400,6 +1418,8 @@ val LEGACY_NATIVE_QUETZAL_ES_V1 = LEGACY_NATIVE_QUETZAL_ES.copy(
     pokedex = POKEDEX_QUETZAL_ES_V1,
     guideTables = GUIDE_TABLES_QUETZAL_ES_V1,
     quetzalV1 = true,
+    teraMaskOff = 0x261,
+    teraTypeOff = 0x1F,
 )
 
 // Pokémon Quetzal English Alpha 0.8.4 (sha1 6806c714…) - the release before Alpha 9: the same engine with Hoenn alone
@@ -1633,6 +1653,7 @@ val LEGACY_NATIVE_ELYSIUM_B = LEGACY_NATIVE_ULTRA_VIOLET.copy(pokedex = POKEDEX_
 
 // Pokémon Rhythm v1.4.0: CFRU on FireRed rev 0, its icon tables and gItems repointed, FireRed's battle cursors.
 val LEGACY_NATIVE_RHYTHM = LEGACY_NATIVE_FIRERED_REV0.copy(
+    enemyParty = 0x0202402CL,
     itemDescs = vanillaItems(0x09E486C0L),
     monIconTable = 0x09E89400L,
     monIconPaletteIndices = 0x099B6C8CL,
@@ -2207,6 +2228,7 @@ val LEGACY_NATIVE_MARIOMON_V1_2_1 = LEGACY_NATIVE_MARIOMON_V1_2_2.copy(
 
 // Pokémon Oops All Eevees! v1.3.2: CFRU on FireRed rev 0, its icon tables and gItems repointed, FireRed's battle cursors.
 val LEGACY_NATIVE_OOPS_ALL_EEVEES = LEGACY_NATIVE_FIRERED_REV0.copy(
+    enemyParty = 0x0202402CL,
     itemDescs = vanillaItems(0x093C0000L),
     monIconTable = 0x099B7180L,
     monIconPaletteIndices = 0x099B6C8CL,

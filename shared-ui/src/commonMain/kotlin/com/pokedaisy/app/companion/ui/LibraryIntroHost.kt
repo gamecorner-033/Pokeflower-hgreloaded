@@ -31,6 +31,7 @@ import com.pokedaisy.app.companion.ui.theme.windowOn
  * Only one window shows at a time, and none show while [blocked] is true (e.g. setup or update offer).
  */
 class LibraryIntroState(private val prefs: Prefs) {
+    var customizeIntro by mutableStateOf(false)
     var appViewIntro by mutableStateOf(false)
     var whatsNew by mutableStateOf<WhatsNew.Notes?>(null)
     var supportAsk by mutableStateOf(false)
@@ -42,7 +43,8 @@ class LibraryIntroState(private val prefs: Prefs) {
     fun checkStartup(appVersion: String, updated: Boolean) {
         expandIntro = !prefs.expandIntroSeen && prefs.gameAspect != GameAspect.WIDE
         battleStyleIntro = !prefs.battleStyleAsked
-        appViewIntro = !prefs.appViewAsked
+        customizeIntro = com.pokedaisy.app.companion.FirstLook.askDue(prefs)
+        appViewIntro = !customizeIntro && !prefs.appViewAsked
         WhatsNew.due(appVersion, prefs.whatsNewSeen, updated)?.let { whatsNew = it }
         if (!updated && prefs.whatsNewSeen == null) prefs.whatsNewSeen = appVersion
         refreshPeriodic()
@@ -51,7 +53,7 @@ class LibraryIntroState(private val prefs: Prefs) {
     /** Call when returning to the library (e.g. after a game session): checks support ask and seasonal theme. */
     fun refreshPeriodic() {
         if (!supportAsk && whatsNew == null) {
-            supportAsk = SupportAsk.due(prefs.playMillis, prefs.supportAskAt, prefs.supportAskDone)
+            supportAsk = SupportAsk.due(prefs.playMillis, prefs.supportAskAt, prefs.supportAskSupporter)
         }
         loadTheme()
         if (seasonalTheme == null) {
@@ -60,7 +62,7 @@ class LibraryIntroState(private val prefs: Prefs) {
     }
 
     val anyActive: Boolean
-        get() = appViewIntro || whatsNew != null || supportAsk || seasonalTheme != null || expandIntro || battleStyleIntro
+        get() = customizeIntro || appViewIntro || whatsNew != null || supportAsk || seasonalTheme != null || expandIntro || battleStyleIntro
 }
 
 /**
@@ -75,16 +77,36 @@ fun LibraryIntroModals(
     small: GbaTextMetrics,
     onOpenUrl: (String) -> Unit,
     releasesPageBase: String = "https://pokedaisy.com/releases/",
+    onCustomize: (() -> Unit)? = null,
 ) {
     if (blocked) return
-    val appViewShown = state.appViewIntro
-    val whatsNewShown = state.whatsNew != null && !appViewShown
-    val supportShown = state.supportAsk && !whatsNewShown && !appViewShown
-    val seasonalShown = state.seasonalTheme != null && !appViewShown && !whatsNewShown && !supportShown
-    val expandShown = state.expandIntro && !appViewShown && !whatsNewShown && !supportShown && !seasonalShown
-    val battleStyleShown = state.battleStyleIntro && !appViewShown && !whatsNewShown && !supportShown && !seasonalShown && !expandShown
+    val customizeShown = state.customizeIntro && onCustomize != null
+    val appViewShown = state.appViewIntro && !customizeShown
+    val whatsNewShown = state.whatsNew != null && !customizeShown && !appViewShown
+    val supportShown = state.supportAsk && !customizeShown && !whatsNewShown && !appViewShown
+    val seasonalShown = state.seasonalTheme != null && !customizeShown && !appViewShown && !whatsNewShown && !supportShown
+    val expandShown = state.expandIntro && !customizeShown && !appViewShown && !whatsNewShown && !supportShown && !seasonalShown
+    val battleStyleShown = state.battleStyleIntro && !customizeShown && !appViewShown && !whatsNewShown && !supportShown && !seasonalShown && !expandShown
 
-    if (appViewShown) {
+    if (customizeShown) {
+        val later = prefs.customizeAsk == com.pokedaisy.app.companion.FirstLook.ASK_LATER
+        CustomizeIntro(
+            m, small, canWait = !later,
+            onTry = {
+                prefs.customizeAsk = com.pokedaisy.app.companion.FirstLook.ASK_DONE
+                state.customizeIntro = false
+                onCustomize?.invoke()
+            },
+            onLater = {
+                prefs.customizeAsk = com.pokedaisy.app.companion.FirstLook.ASK_LATER
+                state.customizeIntro = false
+            },
+            onNoThanks = {
+                prefs.customizeAsk = com.pokedaisy.app.companion.FirstLook.ASK_DONE
+                state.customizeIntro = false
+            },
+        )
+    } else if (appViewShown) {
         AppViewIntro(
             m, small, AppViews.current,
             onPick = { AppViews.set(it); prefs.appViewAsked = true; state.appViewIntro = false },
@@ -101,9 +123,10 @@ fun LibraryIntroModals(
     } else if (supportShown) {
         SupportWindow(
             m, small,
-            onSite = { site -> prefs.supportAskDone = true; state.supportAsk = false; onOpenUrl(site.url) },
+            onSite = { site -> prefs.supportAskAt = SupportAsk.remindAt(prefs.playMillis); state.supportAsk = false; onOpenUrl(site.url) },
             onLater = { prefs.supportAskAt = SupportAsk.remindAt(prefs.playMillis); state.supportAsk = false },
-            onNoThanks = { prefs.supportAskDone = true; state.supportAsk = false },
+            onNoThanks = { prefs.supportAskAt = SupportAsk.noThanksAt(prefs.playMillis); state.supportAsk = false },
+            onSupporter = { prefs.supportAskSupporter = true; state.supportAsk = false },
         )
     } else if (seasonalShown) {
         val theme = state.seasonalTheme ?: return

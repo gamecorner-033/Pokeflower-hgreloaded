@@ -127,6 +127,9 @@ extern "C" {
 /** The port number a kit's cart gets in its base's callSet range (100 / 300 / 200 + it). */
 #define PK_NDS_KIT_PORT 90
 int pk_nds_field_set_kit(int base, const char code[4], int revision, const uint32_t* words, int count);
+/** A game kit's Boundless Black 2 build (its [boundless] table, docs/game-kits/README.md): one more ARM9 size the header
+ *  check below takes; 0 clears it. Before the game starts. */
+void pk_nds_field_set_kit_arm9(uint32_t size);
 struct PkNdsPort4;
 struct PkNdsPort4P;
 struct PkNdsPort5;
@@ -158,6 +161,14 @@ int pk_nds_battle_command(const PkNdsFieldGame* game, uint32_t (*read32)(uint32_
  */
 bool pk_nds_exp_share_tick(const PkNdsFieldGame* game, int mode, uint32_t mask, bool patched, uint32_t (*read32)(uint32_t),
                            void (*write32)(uint32_t, uint32_t), void (*write16)(uint32_t, uint16_t));
+
+/**
+ * LEVEL CAP on the DS (Platinum, HeartGold / SoulSilver, Black / White / Black 2 / White 2 US), after every frame: [cap]
+ * 1..99 (0 = none) put into the battle's EXP checks while its code is loaded, [written] the cap in now (as this returned last
+ * time). Returns the cap in now (0 = the game's own 100 everywhere).
+ */
+int pk_nds_level_cap_tick(const PkNdsFieldGame* game, int cap, int written, uint32_t (*read32)(uint32_t),
+                          void (*write16)(uint32_t, uint16_t));
 
 /** The running battle's BattleContext (Gen 4's battle engine: Platinum, HeartGold / SoulSilver), or 0: no battle, or not that engine. */
 uint32_t pk_nds_battle_context(const PkNdsFieldGame* game, uint32_t (*read32)(uint32_t addr));
@@ -205,6 +216,11 @@ int pk_nds_bgm_settle(const PkNdsFieldGame* game, uint32_t (*read32)(uint32_t ad
  * Gen4World.wildRates). WILD ENCOUNTERS back on puts a map's rates back from here when they're still 0 - a hold this
  * process no longer remembers, from a resume state taken while it was off. Emu thread. */
 void pk_nds_field_set_rates(const int32_t* triples, int n);
+
+/** OTHER VERSION (HeartGold / SoulSilver): [map header id, offset, this game's species, the other's] quads (n of them,
+ * Gen4World.otherVersionSlots; 0 = off). While on, every ~2 s on the free field each such slot of the loaded wild table
+ * gets one version's species or the other's at random, so wild Pokémon can be either game's. Emu thread. */
+void pk_nds_field_set_other_version(const int32_t* quads, int n);
 
 /** Forget the previous RAM image's held rates after reset or state load. Emu thread. */
 void pk_nds_field_reset_wild(void);

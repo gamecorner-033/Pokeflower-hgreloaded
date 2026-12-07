@@ -1,5 +1,6 @@
 package com.pokedaisy.app.companion
 
+import com.pokedaisy.app.AutoZoomMode
 import com.pokedaisy.app.companion.data.fixed
 import com.pokedaisy.app.GbaControls
 import com.pokedaisy.app.Hotkeys
@@ -83,9 +84,15 @@ interface CompanionSettings : StoredCompanionSettings {
     /** EXP SHARE - see [com.pokedaisy.app.Prefs.expShare]; [expShareSupported]: the game's getexp is known
      * ([com.pokedaisy.app.companion.data.ExpShare]). */
     val expShareSupported: Boolean get() = false
+    /** The running DS game's QoL rows that work on the melonDS core but not on the DS CORE it runs on now (DSperate,
+     * BananaDS: no code patches or game calls there). Those rows say so in their grey line instead of a bare N/A. */
+    val dsMelonDsOnly: Set<SharedSetting> get() = emptySet()
     /** EXP SHARE's MODERN works here ([com.pokedaisy.app.companion.data.ExpShare.Found.modern]); else the pick-list leaves it
      * out and a stored MODERN shows and runs as FULL EXP. */
     val expShareModernSupported: Boolean get() = false
+    /** EXP SHARE is a plain ON / OFF here ([com.pokedaisy.app.companion.data.ExpShare.Found.gameDivides]: a game on the
+     * newer engine divides a win's EXP its own way); any stored mode but OFF shows and runs as ON. */
+    val expShareGameDivides: Boolean get() = false
     /** LEVEL CAP - see [com.pokedaisy.app.Prefs.levelCap]; [levelCapSupported]: the game's getexp is known
      * ([com.pokedaisy.app.companion.data.LevelCap]); [levelCapLevel]: the cap now (null = none worked out yet, or no
      * boss left). */
@@ -96,6 +103,11 @@ interface CompanionSettings : StoredCompanionSettings {
     val battleRetryAsking: Boolean get() = false
     val battleRetryBadge: String? get() = null
     fun setBattleRetry(on: Boolean) {}
+    /** UNDO TURN - see [com.pokedaisy.app.Prefs.battleUndo] and [GameBattleUndo]. */
+    val battleUndo: Boolean get() = false
+    val battleUndoSupported: Boolean get() = false
+    val battleUndoBadge: String? get() = null
+    fun setBattleUndo(on: Boolean) {}
     /** SHINY ALERT - see [com.pokedaisy.app.Prefs.shinyAlert]; [shinyHuntCount]: this game's wild battles since the last
      * shiny (or since it was turned on). */
     val shinyAlert: Boolean get() = false
@@ -107,6 +119,8 @@ interface CompanionSettings : StoredCompanionSettings {
     /** LOW HP BEEP / FIELD POISON - see [com.pokedaisy.app.Prefs.lowHpBeep]; supported = the ROM's code is known
      * ([com.pokedaisy.app.companion.data.QuietPatches]). */
     val lowHpBeepSupported: Boolean get() = false
+    /** OTHER VERSION - see [com.pokedaisy.app.Prefs.otherVersion]; supported = HeartGold / SoulSilver on melonDS. */
+    val otherVersionSupported: Boolean get() = false
     val lowHpBeepBadge: String? get() = null
     val fieldPoisonSupported: Boolean get() = false
     val fieldPoisonBadge: String? get() = null
@@ -134,6 +148,10 @@ interface CompanionSettings : StoredCompanionSettings {
     val dsResolution: Int? get() = null
     val dsGpuAvailable: Boolean get() = true
     fun setDsResolution(scale: Int) {}
+
+    /** 3DS RESOLUTION ([com.pokedaisy.app.Prefs.n3dsResolution]): the scale, null when the game isn't a 3DS one (no row). */
+    val n3dsResolution: Int? get() = null
+    fun setN3dsResolution(scale: Int) {}
 
     /** DS CORE ([com.pokedaisy.app.Prefs.dsCore]): null when the game isn't a DS one (no row); taken at the game's next
      * start. [dsMelonDs]: the game runs on melonDS - on DSperate DS RESOLUTION and DS CPU BOOST are greyed out. */
@@ -177,7 +195,7 @@ interface CompanionSettings : StoredCompanionSettings {
     fun setShinyOdds(odds: Int) {}
     val shinyOddsChoices: List<Int> get() = com.pokedaisy.app.companion.data.ShinyOdds.CHOICES
     val shinyOddsSupported: Boolean get() = false
-    val shinyOddsBadge: String? get() = NewFeatures.badge(NewFeatures.SHINY_ODDS)
+    val shinyOddsBadge: String? get() = NewFeatures.badge(NewFeatures.SHINY_ODDS_GIFTS) ?: NewFeatures.badge(NewFeatures.SHINY_ODDS)
     val shinyOddsPausesAchievements: Boolean get() = true
 
     /** LEVEL UP ALL ([com.pokedaisy.app.companion.data.LevelUpOffer]): [levelUpOffer] answers null when the field isn't free;
@@ -263,6 +281,10 @@ interface CompanionSettings : StoredCompanionSettings {
     /** HUD > EDIT LAYOUT over the running game (the companion steps aside); null = this host can't (the row says why). */
     val editHudLayout: (() -> Unit)? get() = null
 
+    /** The running game has no field read the HUD can follow (a Game Boy cart without an EXPAND row: most Polished
+     * Crystal builds), so the HUD never shows in it: its rows say so rather than staying ON with nothing drawn. */
+    val fieldHudNotHere: Boolean get() = false
+
     /** LOOK > CUSTOMIZE over the running game (the game paused, docs/plans/customize-wizard.md's phase 2); null = no row. */
     val customize: (() -> Unit)? get() = null
 
@@ -346,6 +368,9 @@ interface CompanionSettings : StoredCompanionSettings {
 
     /** A host that runs only part of the app (the iPad app, so far): SETTINGS' HOME, DISPLAY OPTIONS and SHADERS show only these shared settings, each group's title kept over the ones left. Null = every row. */
     val shownRows: Set<SharedSetting>? get() = null
+    /** Rows left out for the running game because they can do nothing there (a 3DS game runs on its own core: no
+     * rewind, shaders, overlay, cheats or FF music). Unlike a greyed-out N/A row, there's no way to make these work. */
+    val notInThisGame: Set<SharedSetting> get() = emptySet()
 
     /** Per-game settings (SETTINGS FOR: ALL GAMES / THIS GAME, GameSettings.kt); null = no game, or a host without them. */
     val gameSettings: GameSettingsControl? get() = null
@@ -379,11 +404,6 @@ interface CompanionSettings : StoredCompanionSettings {
     val resumeGamesEditable: Boolean get() = false
     val resumeBadge: String? get() = null
 
-    /** Stores a SETTINGS > TWEAKS switch ([com.pokedaisy.app.companion.ui.CompanionTweaks]) by its key. */
-    fun setTweak(key: String, on: Boolean) {}
-
-
-
     val statusBarBadge: String? get() = null
 
     /** SETTINGS > HIDE BATTLE MENU: two screens, the game's own battle menus off its screen - see
@@ -397,17 +417,15 @@ interface CompanionSettings : StoredCompanionSettings {
     /** SETTINGS > QUICK MENU: the actions it shows - see [Prefs.quickMenuActions]. */
     val quickMenuSupportedActions: Set<QuickAction> get() = QuickAction.entries.toSet()
     val quickMenuBadge: String? get() = null
+    /** A host's own NEW tag for one QUICK MENU action's row, ahead of the shared one (null = the shared one). */
+    fun quickActionBadge(action: QuickAction): String? = null
+    /** A host's own NEW tag for a shared row, ahead of the row's shared one: iOS dates the rows it has only just shown
+     * on an id of its own, since the shared ids were dated (and ran out) while those rows were still hidden there. */
+    fun rowBadge(setting: SharedSetting): String? = null
 
 
     val performanceBadge: String? get() = null
 
-    /** RetroAchievements popups - see [Prefs.raPopups]. The top screen's Settings > RetroAchievements has the same
-     * switches; off also mutes the unlock fanfare. */
-    val raPopups: Boolean get() = true
-    fun setRaPopups(on: Boolean) {}
-    /** RetroAchievements PROGRESS popups only - see [Prefs.raProgressPopups]; [raPopups] off hides these too. */
-    val raProgressPopups: Boolean get() = true
-    fun setRaProgressPopups(on: Boolean) {}
     /** The RAOfflineProxy row ([com.pokedaisy.app.companion.RaProxy.Choice]): null = no row (its app isn't installed, the
      * flag is off, or no host has it). Read from Compose state the host refreshes off the UI thread: never a provider call. */
     val raProxy: com.pokedaisy.app.companion.RaProxy.Choice? get() = null
@@ -436,6 +454,23 @@ interface CompanionSettings : StoredCompanionSettings {
     val expandZoomOnText: Boolean get() = true
     fun setExpandZoomOnText(on: Boolean) {}
 
+    /** EXPAND's EXPAND MENUS - see [com.pokedaisy.app.Prefs.expandMenus]; [expandMenusOffered]: the host draws it. */
+    val expandMenusOffered: Boolean get() = false
+    val expandMenus: Boolean get() = false
+    fun setExpandMenus(on: Boolean) {}
+
+    /** EXPAND's AUTO ZOOM IN per kind of screen (text boxes / signs, full menus, battles, other screens).
+     * [autoZoomScreens] false: the host can't tell them apart (a DS game on Android), so only the one text row shows. */
+    val autoZoomScreens: Boolean get() = true
+    val autoZoomText: AutoZoomMode get() = if (expandZoomOnText) AutoZoomMode.PULL_IN else AutoZoomMode.KEEP
+    val autoZoomMenu: AutoZoomMode get() = AutoZoomMode.PULL_IN
+    val autoZoomBattle: AutoZoomMode get() = AutoZoomMode.PULL_IN
+    val autoZoomOther: AutoZoomMode get() = AutoZoomMode.PULL_IN
+    fun setAutoZoomText(v: AutoZoomMode) {}
+    fun setAutoZoomMenu(v: AutoZoomMode) {}
+    fun setAutoZoomBattle(v: AutoZoomMode) {}
+    fun setAutoZoomOther(v: AutoZoomMode) {}
+
     /** EXPAND's one-time offer in a game it knows, while EXPAND is off ([com.pokedaisy.app.Prefs.expandGameOfferSeen]):
      * true while it's up (Compose state). Shown once ever - the setting is global. */
     val expandOffer: Boolean get() = false
@@ -457,6 +492,8 @@ interface CompanionSettings : StoredCompanionSettings {
      * Imported in the top screen's Settings (a file picker); picked here, live. */
     val overlayChoices: List<Pair<String, String>> get() = emptyList()
     val overlay: String get() = ""
+    /** Why OVERLAY draws nothing right now (an English key: a DS game's layouts, EXPAND, a phone upright); null = it does. */
+    val overlayOff: String? get() = null
     val shadersBadge: String? get() = null
     val companionShadersBadge: String? get() = null
     val overlayBadge: String? get() = null
@@ -532,6 +569,9 @@ interface CompanionSettings : StoredCompanionSettings {
     val swapScreens: Boolean get() = false
     fun setSwapScreens(on: Boolean) {}
 
+    /** CHEATS > BUILT IN: the running game's built-in cheats with each one's switch (none where it has none). */
+    val builtInCheats: List<Pair<com.pokedaisy.app.companion.data.BuiltInCheats.Kind, Boolean>> get() = emptyList()
+    fun setBuiltInCheat(kind: com.pokedaisy.app.companion.data.BuiltInCheats.Kind, on: Boolean) {}
     /** The running game's cheats (added in the top screen's Settings > CHEATS), for SETTINGS > CHEATS. */
     val cheats: List<com.pokedaisy.app.cheats.Cheat> get() = emptyList()
 
@@ -576,6 +616,15 @@ interface CompanionSettings : StoredCompanionSettings {
     val coopLockActions: com.pokedaisy.app.companion.coop.lock.CoopLockActions? get() = null
     /** Show the partner's PLAY TOGETHER ONLY proposal on the companion itself (two screens: the game screen can't be touched). */
     val coopProposalHere: Boolean get() = false
+    /** A joined battle's join prompt, drawn on the companion while [coopProposalHere]; draws nothing while none waits (null = no co-op battles). */
+    val coopJoinPrompt: (@androidx.compose.runtime.Composable () -> Unit)? get() = null
+    /** FAST FORWARD TOGETHER: the running game's shared speed and its actions (null = no co-op speed; [coopProposalHere] says where it shows). */
+    val coopSpeed: com.pokedaisy.app.companion.coop.speed.CoopSpeedUi? get() = null
+    val coopSpeedActions: com.pokedaisy.app.companion.coop.speed.CoopSpeedActions? get() = null
+    /** A co-op shared speed rules the game's speed: the speed rows open FAST FORWARD TOGETHER instead of their own pick-lists. */
+    val coopSpeedRules: Boolean get() = false
+    /** FAST FORWARD TOGETHER's pick-list, from a speed row while [coopSpeedRules]. */
+    fun openCoopSpeedPicker() {}
 }
 
 /** Every tab the player can show or hide, in tab-bar order. BATTLE (while a

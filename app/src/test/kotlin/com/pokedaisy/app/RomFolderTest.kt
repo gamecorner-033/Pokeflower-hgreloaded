@@ -64,12 +64,25 @@ class RomFolderTest {
             "#supported\t0",
             "/storage/emulated/0/ROMs/gba/FireRed.gba\t16777216\t1700000000000\t1",
             "/storage/emulated/0/ROMs/gba/Big Hack.gba\t33554432\t1700000000000\t1",
+            "/storage/emulated/0/ROMs/gbc/Crystal.gbc\t2097152\t1700000000000\t1",
             "/storage/emulated/0/ROMs/nds/HeartGold.nds\t134217728\t1700000000000\t1",
         )
         val kept = RomFolder.cachedPaths(oldCache)
-        assertTrue("/storage/emulated/0/ROMs/gba/FireRed.gba" in kept)
+        assertTrue("/storage/emulated/0/ROMs/gbc/Crystal.gbc" in kept)
         assertTrue("/storage/emulated/0/ROMs/nds/HeartGold.nds" in kept)
-        // 32 MB: a blocked game's size, so it's checked again.
+        // 32 MB (Ghost Grey) and 16 MB (Recharged): a blocked game's size, so they're checked again.
         assertFalse("/storage/emulated/0/ROMs/gba/Big Hack.gba" in kept)
+        assertFalse("/storage/emulated/0/ROMs/gba/FireRed.gba" in kept)
+    }
+
+    /** A blocked game in a linked folder stays in the library under its BLOCKED tag, kept off ("X") or not ("B"); a plain
+     * unsupported file ("U") doesn't. */
+    @Test fun blockedGamesStayListed() {
+        val listed = RomFolder.listedPaths(listOf(
+            "/storage/emulated/0/ROMs/gba/Blocked.gba\t1234\t1700000000000\tX",
+            "/storage/emulated/0/ROMs/gba/Blocked Debug.gba\t1234\t1700000000000\tB",
+            "/storage/emulated/0/ROMs/gba/Other.gba\t1234\t1700000000000\tU",
+        ))
+        assertEquals(setOf("/storage/emulated/0/ROMs/gba/Blocked.gba", "/storage/emulated/0/ROMs/gba/Blocked Debug.gba"), listed)
     }
 }

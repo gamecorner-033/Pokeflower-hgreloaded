@@ -78,7 +78,7 @@ const inBeta = (entry) => (entry.beta ? { beta: entry.beta } : {});
  * `size` is the ROM's own size (not an archive's); `retailOf` the retail dump it is ([retailDumpOf]); `randomizedOf` the
  * retail cart it's a randomized copy of ([randomizedRetailOf]).
  */
-export function verdict(data, { platform, code, rev, size, sha1, retailOf, randomizedOf, dsHack }) {
+export function verdict(data, { platform, code, rev, size, sha1, retailOf, randomizedOf, dsHack, tableHack }) {
   if (platform === 'gb') {
     const hit = data.gameBoy.find((g) => g.sha1 === sha1);
     return hit
@@ -87,7 +87,9 @@ export function verdict(data, { platform, code, rev, size, sha1, retailOf, rando
   }
   if (platform === 'nds') {
     // A DS hack under a retail header, by a word of its code ([dsHackOf]; the app's OriginHeartGold.matches).
-    if (dsHack) return { status: 'supported', title: dsHack.title, version: dsHack.version, family: 'Nintendo DS', ...inBeta(dsHack) };
+    // Only the Android app reads DS hacks: the Linux / Windows DS core's companion knows the retail carts (Discord,
+    // 2026-12-05: Boundless Black 2 and Origin HeartGold checked as supported, then said not supported on Windows).
+    if (dsHack) return { status: 'supported', title: dsHack.title, version: dsHack.version, family: 'Nintendo DS', androidOnly: true, ...inBeta(dsHack) };
     // By the header's code and revision, as the app takes a DS cart (CompanionSupport.isSupported).
     const games = (data.ds ?? []).filter((g) => g.code === code);
     if (!games.length) return { status: 'unsupported', reason: 'ds' };
@@ -100,7 +102,13 @@ export function verdict(data, { platform, code, rev, size, sha1, retailOf, rando
 
   const retail = data.retail.find((r) => r.code === code);
   if (retail) {
-    if (size > data.maxBaseSize) return { status: 'unsupported', reason: 'retail-hack', base: retail.title };
+    if (size > data.maxBaseSize) {
+      // A hack edited into retail in place keeps its header and outgrows retail's size (Royal Sapphire under AXPE):
+      // known by its hash, as the app's detect() and RomSupportClassifier check it before the size.
+      const hack = data.hacks.find((h) => h.sha1 === sha1);
+      if (hack) return { status: 'supported', title: hack.title, version: hack.version, base: retail.title, ...inBeta(hack) };
+      return { status: 'unsupported', reason: 'retail-hack', base: retail.title };
+    }
     if (!retail.revs.includes(rev)) return { status: 'unsupported', reason: 'revision', base: retail.title };
     return { status: 'supported', title: data.titles[sha1] ?? retail.title, ...inBeta(retail) };
   }
@@ -110,6 +118,8 @@ export function verdict(data, { platform, code, rev, size, sha1, retailOf, rando
   const ownCode = data.hackCodes?.[code];
   const base = data.baseCodes[code] ?? ownCode;
   if (!base) return { status: 'unsupported', reason: 'other-game' };
+  // A hack that carries its own table of addresses (Hasep: [tableHackOf]), every build of it, whatever its hash.
+  if (tableHack) return { status: 'supported', title: tableHack.title, version: tableHack.version, base, ...inBeta(tableHack) };
   const hack = data.hacks.find((h) => h.sha1 === sha1);
   if (hack) return { status: 'supported', title: hack.title, version: hack.version, base, ...inBeta(hack) };
   // Detected by the app, but its companion isn't ready yet: the game plays, the companion doesn't read it.
@@ -159,16 +169,55 @@ export async function unzipRom(zip) {
   return null;
 }
 
+let crcTable;
+/** CRC-32 (zlib's) of [bytes]. */
+export function crc32(bytes) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 /**
  * The DS hack [bytes] is, for one that keeps a retail header (Origin HeartGold's is a Japanese HeartGold's): the
- * `dsHacks` entry with its code and revision whose code word sits at its offset, else undefined.
+ * `dsHacks` entry with its code and revision whose code word sits at its offset (and, for an entry with a `crc`, whose
+ * bytes there have that CRC-32: Boundless Black 2's ARM9, the app's BoundlessBlack2.matches), else undefined.
  */
 export function dsHackOf(data, header, bytes) {
   if (header.platform !== 'nds') return undefined;
   return (data.dsHacks ?? []).find((h) => {
     if (h.code !== header.code || h.rev !== header.rev || bytes.length < h.offset + 4) return false;
     const o = h.offset;
-    return ((bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24)) >>> 0) === h.word;
+    if (((bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24)) >>> 0) !== h.word) return false;
+    if (!h.crc) return true;
+    return bytes.length >= h.crc.offset + h.crc.size && crc32(bytes.subarray(h.crc.offset, h.crc.offset + h.crc.size)) === h.crc.value;
+  });
+}
+
+/**
+ * The hack [bytes] is when it carries a table of its own addresses instead of being known by its hash (Hasep's HASEPSYM
+ * table, the app's HasepSymbols.parse): the `tableHacks` entry with its game code, past `minSize`, whose magic sits in
+ * the first `search` bytes at a 4-byte step with the format and layout the app reads, else undefined.
+ */
+export function tableHackOf(data, header, bytes) {
+  if (header.platform !== 'gba') return undefined;
+  return (data.tableHacks ?? []).find((h) => {
+    if (h.code !== header.code || bytes.length <= h.minSize) return false;
+    const magic = [...h.magic].map((c) => c.charCodeAt(0));
+    const end = Math.min(h.search, bytes.length) - 20;
+    for (let i = 0; i <= end; i += 4) {
+      if (!magic.every((b, k) => bytes[i + k] === b)) continue;
+      const u16 = (o) => bytes[i + o] | (bytes[i + o + 1] << 8);
+      return u16(8) === h.format && u16(10) === h.layout && u16(12) >= 8;
+    }
+    return false;
   });
 }
 
@@ -186,6 +235,8 @@ export async function checkFile(data, name, bytes) {
   const info = { ...header, size: bytes.length, sha1 };
   const dsHack = dsHackOf(data, header, bytes);
   if (dsHack) info.dsHack = dsHack;
+  const tableHack = tableHackOf(data, header, bytes);
+  if (tableHack) info.tableHack = tableHack;
   if (header.platform === 'gba' && !data.titles[sha1]) {
     const retailOf = await retailDumpOf(data, header, bytes);
     if (retailOf) info.retailOf = retailOf;

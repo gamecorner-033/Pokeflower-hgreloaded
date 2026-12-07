@@ -32,6 +32,7 @@
 #include "pk_wide.h"
 #ifdef PK_NDS_ENABLED
 #include "nds/pk_nds.h"
+#include "nds/pk_nds_field.h"
 #endif
 #include "pk_session.h"   // last: its `g` (the game's state) is a macro
 
@@ -759,6 +760,7 @@ const void* pk_api_wide_video(void) { return g.wide; }
 int pk_api_wide_width(void) { return g.wideW; }
 int pk_api_wide_height(void) { return g.wideH; }
 void pk_api_wide_set_draw(bool draw) { g.wideSkipNext = !draw; }
+void pk_api_wide_menu_wide(bool wide) { pk_wide_menu_bars(!wide); }
 bool pk_api_wide_skipped(void) { return g.wideSkipped; }
 int pk_api_wide_fault(void) { return g.core ? pk_wide_fault() : 0; }
 bool pk_api_wide_wants_close(void) { return !g.wideW || pk_wide_wants_close(); }
@@ -767,6 +769,18 @@ int pk_api_wide_scene(void) {
     if (pk_nds_active()) return pk_nds_wide_scene();
 #endif
     return g.wideW ? pk_wide_scene() : PK_WIDE_SCENE_OFF;
+}
+bool pk_api_wide_in_battle(void) {
+#ifdef PK_NDS_ENABLED
+    if (pk_nds_active()) return (pk_nds_field_bits() & PK_NDS_FIELD_BATTLE) != 0;
+#endif
+    return pk_wide_in_battle() != 0;
+}
+bool pk_api_wide_in_menu(void) {
+#ifdef PK_NDS_ENABLED
+    if (pk_nds_active()) return (pk_nds_field_bits() & PK_NDS_FIELD_MENU) != 0;
+#endif
+    return pk_wide_in_menu() != 0;
 }
 
 static int apiFlightCall(struct mCore* core, uint32_t fn, const uint32_t args[4], uint32_t* r0) {

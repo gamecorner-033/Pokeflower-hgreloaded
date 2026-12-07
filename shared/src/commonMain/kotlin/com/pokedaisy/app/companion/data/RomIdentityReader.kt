@@ -25,6 +25,34 @@ class RomIdentityReader(
     fun isNds(): Boolean = readAt(0x15C, 2)?.let {
         it.size == 2 && it[0] == 0x56.toByte() && it[1] == 0xCF.toByte()
     } == true
+    /**
+     * A DS cart dumped with its secure area still encrypted (No-Intro's usual DS sets): the cores boot with FreeBIOS,
+     * which has no key to decrypt it, so the game never starts (a white screen). A decrypted secure area starts with
+     * 0xE7FFDEFF twice, as ndstool and every hack's patcher leave it. Only a cart whose ARM9 code sits in the secure
+     * area (0x4000 .. 0x7FFF) has one.
+     */
+    fun ndsSecureAreaEncrypted(): Boolean {
+        if (!isNds()) return false
+        val h = readAt(0x20, 4)?.takeIf { it.size == 4 } ?: return false
+        val arm9 = (h[0].toLong() and 0xFF) or ((h[1].toLong() and 0xFF) shl 8) or
+            ((h[2].toLong() and 0xFF) shl 16) or ((h[3].toLong() and 0xFF) shl 24)
+        if (arm9 !in 0x4000L until 0x8000L) return false
+        val s = readAt(arm9, 8)?.takeIf { it.size == 8 } ?: return false
+        return !s.contentEquals(DECRYPTED_SECURE_AREA)
+    }
+    /**
+     * A DS dump cut shorter than the game it holds: the header's used ROM size (0x80) runs past the file's end, so the
+     * game stops on a black screen once it reads there (a 256 MB White 2 "apfix" file, 293 MB used, in-app report
+     * PD-XSDC33, 2026-12-05). A trimmed dump ends exactly at that size, so it passes.
+     */
+    fun ndsCutShort(): Boolean {
+        if (!isNds()) return false
+        val h = readAt(0x80, 4)?.takeIf { it.size == 4 } ?: return false
+        val used = (h[0].toLong() and 0xFF) or ((h[1].toLong() and 0xFF) shl 8) or
+            ((h[2].toLong() and 0xFF) shl 16) or ((h[3].toLong() and 0xFF) shl 24)
+        if (used <= 0x4000) return false
+        return readAt(used - 1, 1)?.size != 1
+    }
     fun looksLikeRom(): Boolean = readAt(0xB2, 1)?.firstOrNull() == 0x96.toByte() ||
         (TelemetrySampler.GAME_BOY_SUPPORT && isGameBoy()) || (TelemetrySampler.NDS_SUPPORT && isNds())
     fun headerTitle(): String? = cartridgeTitle(0xA0)
@@ -90,6 +118,9 @@ class RomIdentityReader(
 
     companion object {
         private val GB_LOGO_START = byteArrayOf(0xCE.toByte(), 0xED.toByte(), 0x66, 0x66)
+        /** 0xE7FFDEFF twice, little-endian: a decrypted secure area's first 8 bytes ([ndsSecureAreaEncrypted]). */
+        private val DECRYPTED_SECURE_AREA = byteArrayOf(
+            0xFF.toByte(), 0xDE.toByte(), 0xFF.toByte(), 0xE7.toByte(), 0xFF.toByte(), 0xDE.toByte(), 0xFF.toByte(), 0xE7.toByte())
         fun forPath(path: Path): RomIdentityReader = RomIdentityReader(
             readAtSource = { at, count -> FileSystem.SYSTEM.openReadOnly(path).use { file -> file.readUpTo(at, count) } },
             openSource = { FileSystem.SYSTEM.source(path) })

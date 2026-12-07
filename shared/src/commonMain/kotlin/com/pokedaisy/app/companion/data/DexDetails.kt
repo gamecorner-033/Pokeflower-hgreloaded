@@ -270,7 +270,7 @@ object DexDetails {
             // BULBASAUR evolves at 16 into IVYSAUR (species 1 -> 2) in every table-shaped game here ([EvoLayout.probeLevel]:
             // Monomyth's at 31). A randomized retail ROM's table is at retail's place (its hash says so), the randomizer's
             // evolutions in it.
-            if (!gameRandomized && out[1]?.firstOrNull()?.let { it.to == 2 && it.reqs == listOf(EvoReq.Level(layout.probeLevel)) } != true) return null
+            if (!speciesTablesRandomized && out[1]?.firstOrNull()?.let { it.to == 2 && it.reqs == listOf(EvoReq.Level(layout.probeLevel)) } != true) return null
             return out
         }
         val x = t.expansion ?: return null
@@ -642,6 +642,59 @@ object DexDetails {
         return index(g)?.let { it[species].orEmpty() }
     }
 
+    // A guide world's spots (a DS game: no GuideTables, its wild sets are the world's own), built once per world and game.
+    private var worldSpotsFor: Pair<GuideWorld, GameKind?>? = null
+    private var worldSpots: Map<Int, List<CatchSpot>>? = null
+
+    /** Whether [world] can say where a species is met (the DEX's AREA without GuideTables). */
+    fun hasWorldSpots(world: GuideWorld?): Boolean = world != null && world.wildMaps().isNotEmpty()
+
+    fun cachedWorldSpots(world: GuideWorld, game: GameKind?, species: Int): List<CatchSpot>? =
+        if (worldSpotsFor == world to game) worldSpots?.let { it[species].orEmpty() } else null
+
+    /**
+     * Where [species] is met in [world]'s wild sets: by the place of each map ([areaSection], as HERE's area data goes)
+     * and method, the levels and the best odds over the map's sets, with the times of day when it's out at only some.
+     */
+    fun worldCatchSpots(world: GuideWorld, game: GameKind?, species: Int): List<CatchSpot> = synchronized(lock) {
+        if (worldSpotsFor != world to game) {
+            worldSpots = runCatching { buildWorldIndex(world, game) }.onFailure { Logs.w("world wild index failed", it) }.getOrNull()
+            worldSpotsFor = world to game
+        }
+        worldSpots?.get(species).orEmpty()
+    }
+
+    private fun buildWorldIndex(world: GuideWorld, game: GameKind?): Map<Int, List<CatchSpot>> {
+        val acc = HashMap<Int, LinkedHashMap<Pair<Int, WildMethod>, Acc>>()
+        val timesAt = HashMap<Pair<Int, WildMethod>, Int>()
+        for (num in world.wildMaps()) {
+            val place = areaSection(game, num, -1).takeIf { it >= 0 } ?: continue
+            for ((time, e) in world.encounterSets(num)) {
+                val bit = if (time >= 0) 1 shl time else 0
+                listOf(
+                    WildMethod.GRASS to e.grass, WildMethod.SURF to e.water, WildMethod.ROCK_SMASH to e.rockSmash,
+                    WildMethod.OLD_ROD to e.oldRod, WildMethod.GOOD_ROD to e.goodRod, WildMethod.SUPER_ROD to e.superRod,
+                ).forEach { (method, slots) ->
+                    if (slots.isEmpty()) return@forEach
+                    val where = place to method
+                    timesAt[where] = (timesAt[where] ?: 0) or bit
+                    for (slot in slots) {
+                        val a = acc.getOrPut(slot.species) { LinkedHashMap() }
+                        val cur = a[where]
+                        if (cur == null) a[where] = Acc(slot.minLevel, slot.maxLevel, slot.percent, bit)
+                        else {
+                            cur.min = minOf(cur.min, slot.minLevel); cur.max = maxOf(cur.max, slot.maxLevel)
+                            cur.pct = maxOf(cur.pct, slot.percent); cur.times = cur.times or bit
+                        }
+                    }
+                }
+            }
+        }
+        return acc.mapValues { (_, m) ->
+            m.map { (where, a) -> CatchSpot(where.first, where.second, a.min, a.max, a.pct, if (a.times != (timesAt[where] ?: 0)) a.times else 0) }
+        }
+    }
+
     /** species -> spots, built once per ROM from every wild header. */
     private fun index(g: GuideTables): Map<Int, List<CatchSpot>>? {
         val seed = GuideRandomizer.wildSeed
@@ -737,6 +790,30 @@ object MapSections {
             if (g.altMapSecGroups?.contains(group) == true) 0x100 + id else id
         }.getOrNull()
     }
+
+    /**
+     * Where DIVE goes from map [group].[num]: its header's MapConnections ({u8 direction, u32 offset, u8 group, u8 num}, 12
+     * bytes, behind a {s32 count, pointer} at +0x0C), the one whose direction is CONNECTION_DIVE (5). Null without one
+     * (or without gMapGroups).
+     */
+    fun diveTarget(g: GuideTables, group: Int, num: Int): Pair<Int, Int>? {
+        val base = groupsFor(g)
+        if (base == 0L) return null
+        val header = header(g, base, group, num) ?: return null
+        val list = u32le(rd(header + 0x0C, 4), 0)
+        if (!Gfx.inRom(list)) return null
+        val head = rd(list, 8)
+        val count = u32le(head, 0).toInt()
+        val at = u32le(head, 4)
+        if (count !in 1..16 || !Gfx.inRom(at)) return null
+        val c = rd(at, 12 * count)
+        for (i in 0 until count) {
+            if ((c[12 * i].toInt() and 0xFF) == CONNECTION_DIVE) return (c[12 * i + 8].toInt() and 0xFF) to (c[12 * i + 9].toInt() and 0xFF)
+        }
+        return null
+    }
+
+    private const val CONNECTION_DIVE = 5
 
     private fun header(g: GuideTables, base: Long, group: Int, num: Int): Long? {
         val list = u32le(rd(base + 4L * group, 4), 0) xor g.mapGroupsXor

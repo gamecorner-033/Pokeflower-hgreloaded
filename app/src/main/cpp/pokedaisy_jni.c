@@ -328,19 +328,19 @@ Java_com_pokedaisy_app_MgbaCore_pkSetTint(JNIEnv* env, jobject thiz, jint r, jin
 // [battleTypeFlags] gBattleTypeFlags' address, 0 = unknown. Emu thread.
 JNIEXPORT void JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkBattleMenuHide(JNIEnv* env, jobject thiz, jint mode, jint battleTypeFlags) {
-    if (g.core && pk_is_gba(g.core)) pk_battle_menu_hide(g.core, mode, (uint32_t) battleTypeFlags);
+    if (g.core) pk_battle_menu_hide(g.core, mode, (uint32_t) battleTypeFlags);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkBattleMenuHidden(JNIEnv* env, jobject thiz) {
     (void) env; (void) thiz;
-    return g.core && pk_is_gba(g.core) ? pk_battle_menu_hidden() : 0;
+    return g.core ? pk_battle_menu_hidden() : 0;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkBattleMenuSignWhy(JNIEnv* env, jobject thiz) {
     (void) env; (void) thiz;
-    return g.core && pk_is_gba(g.core) ? pk_battle_menu_sign_why() : 0;
+    return g.core ? pk_battle_menu_sign_why() : 0;
 }
 
 // SCENE SPEEDS' TEXT / AUTO-RUN / RUN INDOORS / WILD ENCOUNTERS: whether the field reads know the ROM with this CRC32.
@@ -412,6 +412,12 @@ Java_com_pokedaisy_app_MgbaCore_pkWideSetDraw(JNIEnv* env, jobject thiz, jboolea
     pk_api_wide_set_draw(draw == JNI_TRUE);
 }
 
+// EXPAND MENUS: a menu screen's sides wide (true) or plain black (false, the default). Any thread.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkWideMenuWide(JNIEnv* env, jobject thiz, jboolean wide) {
+    pk_api_wide_menu_wide(wide == JNI_TRUE);
+}
+
 // WIDE: the last frame wasn't drawn (pkWideSetDraw(false)): nothing new to publish. Emu thread.
 JNIEXPORT jboolean JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkWideSkipped(JNIEnv* env, jobject thiz) {
@@ -435,6 +441,16 @@ JNIEXPORT jint JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkWideScene(JNIEnv* env, jobject thiz) {
     if (pk_nds_active()) return pk_nds_wide_scene();
     return pk_api_wide_scene();
+}
+
+// AUTO ZOOM IN: whether that scene is a battle or a menu (a battle's party / bag is a menu). Emu thread.
+JNIEXPORT jboolean JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkWideInBattle(JNIEnv* env, jobject thiz) {
+    return pk_api_wide_in_battle() ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkWideInMenu(JNIEnv* env, jobject thiz) {
+    return pk_api_wide_in_menu() ? JNI_TRUE : JNI_FALSE;
 }
 
 // REWIND: keep [entries] states (0 = off, the buffer freed). Emu thread, like pkRunFrame.
@@ -973,6 +989,14 @@ Java_com_pokedaisy_app_MgbaCore_pkCoopLinkBadBlocks(JNIEnv* env, jobject thiz) {
     return coop_byte_array(env, bytes, length);
 }
 
+// The bridge's position as a log line (pk_coop_link_diag); null when no core.
+JNIEXPORT jstring JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkCoopLinkDiag(JNIEnv* env, jobject thiz) {
+    char buf[1536];
+    if (pk_api_coop_link_diag(buf, sizeof(buf)) <= 0) return NULL;
+    return (*env)->NewStringUTF(env, buf);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkCoopLinkState(JNIEnv* env, jobject thiz) {
     return pk_api_coop_link_state();
@@ -1159,6 +1183,17 @@ Java_com_pokedaisy_app_MgbaCore_pkNdsBottomBuffer(JNIEnv* env, jobject thiz) {
     return (*env)->NewDirectByteBuffer(env, pk_nds_bottom(), (jlong) PK_NDS_W * PK_NDS_H * 4);
 }
 
+// A hack's own ITCM code under the PC / FLY jobs' hook (Boundless Black 2's), as its cart has it: put back after every
+// job (pk_nds_keep_itcm). Empty = none. Emu thread.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkNdsKeepItcm(JNIEnv* env, jobject thiz, jint addr, jbyteArray bytes) {
+    if (!pk_nds_active()) return;
+    jsize len = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    jbyte* b = len ? (*env)->GetByteArrayElements(env, bytes, NULL) : NULL;
+    pk_nds_keep_itcm((uint32_t) addr, (const uint8_t*) b, (uint32_t) len);
+    if (b) (*env)->ReleaseByteArrayElements(env, bytes, b, JNI_ABORT);
+}
+
 // A DS game's frames no one will see (fast-forward's): this one / the next skip their drawing (pk_nds_set_draw).
 // The cart's wild encounter rates by map header id ([map, grass, surf] triples), for WILD ENCOUNTERS back on. Emu thread.
 JNIEXPORT void JNICALL
@@ -1168,6 +1203,16 @@ Java_com_pokedaisy_app_MgbaCore_pkNdsWildRates(JNIEnv* env, jobject thiz, jintAr
     jint* t = (*env)->GetIntArrayElements(env, triples, NULL);
     pk_nds_set_wild_rates((const int32_t*) t, len / 3);
     (*env)->ReleaseIntArrayElements(env, triples, t, JNI_ABORT);
+}
+
+// OTHER VERSION: [map, offset, own, other] quads (empty: off). Emu thread.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkNdsOtherVersion(JNIEnv* env, jobject thiz, jintArray quads) {
+    if (!pk_nds_active() || !quads) return;
+    jsize len = (*env)->GetArrayLength(env, quads);
+    jint* q = (*env)->GetIntArrayElements(env, quads, NULL);
+    pk_nds_set_other_version((const int32_t*) q, len / 4);
+    (*env)->ReleaseIntArrayElements(env, quads, q, JNI_ABORT);
 }
 
 // A game kit's DS cart (pk_nds_set_kit_port): its base (0 clears it), header code and revision, its port words. Before
@@ -1190,6 +1235,13 @@ Java_com_pokedaisy_app_MgbaCore_pkNdsKitPort(JNIEnv* env, jobject thiz, jint bas
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+// A game kit's Boundless Black 2 build: its header's ARM9 size for the native header check (0 clears it). Before the game
+// starts.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkNdsKitArm9(JNIEnv* env, jobject thiz, jint size) {
+    pk_nds_set_kit_arm9((uint32_t) size);
+}
+
 JNIEXPORT void JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkNdsSetDraw(JNIEnv* env, jobject thiz, jboolean draw, jboolean drawNext) {
     if (pk_nds_active()) pk_nds_set_draw(draw == JNI_TRUE, drawNext == JNI_TRUE);
@@ -1205,6 +1257,12 @@ Java_com_pokedaisy_app_MgbaCore_pkNdsCpuBoost(JNIEnv* env, jobject thiz, jboolea
 JNIEXPORT void JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkNdsSetCore(JNIEnv* env, jobject thiz, jint core) {
     pk_nds_set_core(core);
+}
+
+// The console language the next DS game boots with (pk_nds_set_language: 0 Japanese .. 5 Spanish, -1 = English). Emu thread.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkNdsSetLanguage(JNIEnv* env, jobject thiz, jint language) {
+    pk_nds_set_language(language);
 }
 
 // The DS core that's up (companion.DsCore.CORE_*), or -1 with no DS game.
@@ -1233,6 +1291,12 @@ Java_com_pokedaisy_app_MgbaCore_pkNdsExpShare(JNIEnv* env, jobject thiz, jint mo
     if (pk_nds_active()) pk_nds_set_exp_share((int) mode, (uint32_t) mask);
 }
 
+// LEVEL CAP on the DS (pk_nds.cpp's levelCapTick): 1..99, 0 = none. Emu thread.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkNdsLevelCap(JNIEnv* env, jobject thiz, jint level) {
+    if (pk_nds_active()) pk_nds_set_level_cap((int) level);
+}
+
 // INSTANT TEXT on the DS: our code into the game (pk_nds_code_write). Emu thread.
 JNIEXPORT jboolean JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkNdsCodeWrite(JNIEnv* env, jobject thiz, jlong addr, jbyteArray bytes) {
@@ -1254,6 +1318,12 @@ Java_com_pokedaisy_app_MgbaCore_pkNdsKeepStartMenu(JNIEnv* env, jobject thiz, jb
 JNIEXPORT void JNICALL
 Java_com_pokedaisy_app_MgbaCore_pkNdsHmFree(JNIEnv* env, jobject thiz, jboolean on) {
     if (pk_nds_active()) pk_nds_set_hm_free(on == JNI_TRUE);
+}
+
+// NO HMS NEEDED in Black / White and their sequels: the HMs the bag holds (DsHmFree.ownedMask). Any thread.
+JNIEXPORT void JNICALL
+Java_com_pokedaisy_app_MgbaCore_pkNdsHmOwned(JNIEnv* env, jobject thiz, jint mask) {
+    pk_nds_set_hm_owned((uint32_t) mask);
 }
 
 // DS LAYOUT's transition hold (EmulatorEngine.dsHold): the two screens' brightness fade (pk_nds_fade). Emu thread, after a frame.

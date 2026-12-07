@@ -1,4 +1,5 @@
 // Host C++ unit tests for DS EXP SHARE patch recovery, DS Wild Encounters state-load reset, and native DS action cancel.
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -430,127 +431,133 @@ void testKitPortIsItsBasesPort() {
     pk_nds_field_set_kit(0, nullptr, 0, nullptr, 0);
 }
 
-void testHeartGoldFieldTouchPrompts() {
-    const PkNdsFieldGame* hg = pk_nds_field_game("IPKE", 0);
-    CHECK(hg != nullptr, "expected HeartGold (USA) field game");
-    if (!hg) return;
+// A hack's own ITCM code under the hook (Boundless Black 2's: pk_nds_call_keep_itcm): written back once no job is in it.
+void testKeptItcmPutBackAfterAJob() {
+    const PkNdsFieldGame* plat = pk_nds_field_game("CPUE", 1);
+    CHECK(plat != nullptr, "expected Platinum field game");
+    if (!plat) return;
     clearMem();
+    pk_nds_call_reset();
 
-    // 1) Pre-overworld: Prof. Oak intro (sMain.currentProc overlay 53) vs Main Menu (overlay 74).
-    const uint32_t mainProcPtr = 0x0211186Cu;
-    const uint32_t proc = 0x02100100u;
-    write32(hg->fieldSystemPtr, 0u);
-    write32(mainProcPtr, proc);
-
-    write32(proc + 0x0Cu, 74u);
-    int bits = pk_nds_field_state(hg, read32, write32, 0);
-    CHECK(bits == PK_NDS_FIELD_KNOWN, "expected only KNOWN on Main Menu, got 0x%X", bits);
-
-    write32(proc + 0x0Cu, 53u);
-    bits = pk_nds_field_state(hg, read32, write32, 0);
-    CHECK((bits & (PK_NDS_FIELD_MENU | PK_NDS_FIELD_LOCKED | PK_NDS_FIELD_TOUCH)) ==
-              (PK_NDS_FIELD_MENU | PK_NDS_FIELD_LOCKED | PK_NDS_FIELD_TOUCH),
-          "expected Prof. Oak intro to set MENU|LOCKED|TOUCH, got 0x%X", bits);
-
-    // 2) Overworld setup (runningFieldMap == 1, child == 0).
-    const uint32_t fs = 0x02100000u;
-    const uint32_t pm = 0x02101000u;
-    const uint32_t parent = 0x02102000u;
-    const uint32_t fieldTask = 0x02103000u;
-    const uint32_t subscreenTask = 0x02104000u;
-    const uint32_t subscreenData = 0x02105000u;
-    const uint32_t mode3SubTask = 0x02106000u;
-    const uint32_t mode3SubData = 0x02107000u;
-    const uint32_t startMenuTaskFn = 0x0203BEF1u;
-    const uint32_t scriptTaskFn = 0x0203FF45u;
-
-    write32(hg->fieldSystemPtr, fs);
-    write32(fs + hg->offProcessManager, pm);
+    const uint32_t fs = 0x02100000u, pm = 0x02101000u, parent = 0x02102000u;
+    write32(plat->fieldSystemPtr, fs);
+    write32(fs + plat->offProcessManager, pm);
     write32(pm, parent);
-    write32(pm + 4, 0u);
-    write32(pm + 8, 0u);
-    write32(fs + hg->offRunningFieldMap, 1u);
-    write32(fs + 0xD8u, subscreenTask);
-    write32(subscreenTask + 0x10u, subscreenData);
-    write32(subscreenData + 4u, mode3SubTask);
-    write32(mode3SubTask + 0x10u, mode3SubData);
+    write32(fs + plat->offTask, 0);
+    write32(fs + plat->offRunningFieldMap, 1);
+    write32(parent + 4, plat->fieldMapMain);
 
-    // Active field task (script), mode 0 phase 1 -> neither TOUCH nor MENU.
-    write32(fs + hg->offTask, fieldTask);
-    write32(fieldTask + 4u, scriptTaskFn);
-    write32(subscreenData, 0x00000100u); // mode=0, phase=1
-    bits = pk_nds_field_state(hg, read32, write32, 0);
-    CHECK((bits & (PK_NDS_FIELD_TOUCH | PK_NDS_FIELD_MENU)) == 0,
-          "expected mode 0 to leave TOUCH|MENU clear, got 0x%X", bits);
+    static uint8_t hack[0x2000];
+    for (uint32_t i = 0; i < sizeof(hack); i++) hack[i] = (uint8_t) (i * 7 + 3);
+    auto kept = [&] { return memcmp(&itcm[PK_NDS_HOOK_ADDR & (ITCM_SIZE - 1)], hack, sizeof(hack)) == 0; };
+    PkNdsCallMemory mem = fakeCallMemory();
 
-    // Mode 3 (ov27) phase 1: states 0/1/2/6/10/11 -> clear; states 3/4/5/7/8/9 -> MENU|TOUCH.
-    write32(subscreenData, 0x00000103u); // mode=3, phase=1
-    const uint32_t idleStates[] = { 0u, 1u, 2u, 6u, 10u, 11u };
-    for (uint32_t s : idleStates) {
-        write32(mode3SubData, s);
-        bits = pk_nds_field_state(hg, read32, write32, 0);
-        CHECK((bits & (PK_NDS_FIELD_TOUCH | PK_NDS_FIELD_MENU)) == 0,
-              "expected mode 3 state %u to leave TOUCH|MENU clear, got 0x%X", s, bits);
-    }
-    const uint32_t activeStates[] = { 3u, 4u, 5u, 7u, 8u, 9u };
-    for (uint32_t s : activeStates) {
-        write32(mode3SubData, s);
-        bits = pk_nds_field_state(hg, read32, write32, 0);
-        CHECK((bits & (PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH)) == (PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH),
-              "expected mode 3 state %u to set MENU|TOUCH, got 0x%X", s, bits);
-    }
+    // Set while the hack's bytes are already written over (a resume state from an older build): the next frame heals it.
+    pk_nds_call_keep_itcm(PK_NDS_HOOK_ADDR, hack, sizeof(hack));
+    pk_nds_call_frame(mem, plat);
+    CHECK(kept(), "expected the hack's ITCM written back on the first free frame");
 
-    // Mode 3 phase != 1 (teardown=2, fade-in=7) with state 4 -> clear.
-    const uint32_t inactivePhases[] = { 2u, 7u };
-    for (uint32_t phase : inactivePhases) {
-        write32(subscreenData, 3u | (phase << 8));
-        write32(mode3SubData, 4u);
-        bits = pk_nds_field_state(hg, read32, write32, 0);
-        CHECK((bits & (PK_NDS_FIELD_TOUCH | PK_NDS_FIELD_MENU)) == 0,
-              "expected mode 3 phase %u to leave TOUCH|MENU clear, got 0x%X", phase, bits);
-    }
+    const uint32_t args[4] = {0, 0, 0, 0};
+    int seq = pk_nds_call_action(mem, plat, PK_NDS_ACTION_PC, args);
+    CHECK(seq > 0, "expected the PC job posted, got %d", seq);
+    CHECK(!kept(), "expected the hook over the hack's code while the job waits");
+    pk_nds_call_frame(mem, plat);
+    CHECK(!kept(), "expected the hook left alone while the job waits");
 
-    // Modes 1, 2, 4, 5, 6, 7 with phase 1 -> MENU|TOUCH while field task active.
-    const uint32_t activeModes[] = { 1u, 2u, 4u, 5u, 6u, 7u };
-    for (uint32_t m : activeModes) {
-        write32(subscreenData, m | (1u << 8));
-        bits = pk_nds_field_state(hg, read32, write32, 0);
-        CHECK((bits & (PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH)) == (PK_NDS_FIELD_MENU | PK_NDS_FIELD_TOUCH),
-              "expected mode %u phase 1 to set MENU|TOUCH, got 0x%X", m, bits);
-    }
+    // The hook ran (done = seq): the results are read that frame, the hack's bytes back on the next.
+    uint32_t done = (uint32_t) seq;
+    mem.writeItcm(mem.context, PK_NDS_JOB + offsetof(PkNdsJob, done), &done, 4);
+    write32(parent + 4, plat->fieldMapMain);
+    pk_nds_call_frame(mem, plat);
+    CHECK(pk_nds_call_status(seq) == 1, "expected the job done, got %d", pk_nds_call_status(seq));
+    pk_nds_call_frame(mem, plat);
+    CHECK(kept(), "expected the hack's ITCM back after the job");
 
-    // Mode 8 (Dowsing Machine) -> clear even when a field task is present.
-    write32(subscreenData, 8u | (1u << 8));
-    bits = pk_nds_field_state(hg, read32, write32, 0);
-    CHECK((bits & (PK_NDS_FIELD_TOUCH | PK_NDS_FIELD_MENU)) == 0,
-          "expected mode 8 (Dowsing Machine) to leave TOUCH|MENU clear, got 0x%X", bits);
-
-    // Free overworld (task == 0) with mode 2 stale -> clear.
-    write32(fs + hg->offTask, 0u);
-    write32(subscreenData, 2u | (1u << 8));
-    bits = pk_nds_field_state(hg, read32, write32, 0);
-    CHECK((bits & (PK_NDS_FIELD_TOUCH | PK_NDS_FIELD_MENU)) == 0,
-          "expected free overworld (task == 0) to leave TOUCH|MENU clear, got 0x%X", bits);
-
-    // Task_StartMenu -> sets TOUCH without MENU (keeps floating modal).
-    write32(fs + hg->offTask, fieldTask);
-    write32(fieldTask + 4u, startMenuTaskFn);
-    bits = pk_nds_field_state(hg, read32, write32, 0);
-    CHECK((bits & PK_NDS_FIELD_TOUCH) != 0 && (bits & PK_NDS_FIELD_MENU) == 0,
-          "expected Task_StartMenu to set TOUCH without MENU, got 0x%X", bits);
+    // A state loaded with our bytes in it (pk_nds_call_reset), then forgotten for another game.
+    memset(&itcm[PK_NDS_HOOK_ADDR & (ITCM_SIZE - 1)], 0x5A, 64);
+    pk_nds_call_reset();
+    pk_nds_call_frame(mem, plat);
+    CHECK(kept(), "expected the hack's ITCM back after a reset");
+    pk_nds_call_keep_itcm(0, nullptr, 0);
+    memset(&itcm[PK_NDS_HOOK_ADDR & (ITCM_SIZE - 1)], 0x5A, 64);
+    pk_nds_call_reset();
+    pk_nds_call_frame(mem, plat);
+    CHECK(itcm[PK_NDS_HOOK_ADDR & (ITCM_SIZE - 1)] == 0x5A, "expected nothing written once forgotten");
 }
 
 } // namespace
 
+// HeartGold / SoulSilver's field touch task (FieldSystem +0xD8): a Poke Mart's list and the bank's number pad float the
+// touch screen in while up (phase 1), a script menu through its picked button's press (state 9), never the Dowsing
+// Machine nor a screen on its way out. The modes / phases / states as headless on the player's save (pk_nds_field.cpp).
+void testHgssFieldTouchScreens() {
+    const PkNdsFieldGame* hg = pk_nds_field_game("IPKE", 0);
+    CHECK(hg != nullptr, "expected HeartGold field game");
+    if (!hg) return;
+    clearMem();
+    const uint32_t fs = 0x02100000u, pm = 0x02101000u, parent = 0x02102000u, task = 0x02103000u;
+    const uint32_t touchTask = 0x02104000u, data = 0x02105000u, sub = 0x02106000u, subData = 0x02107000u;
+    write32(hg->fieldSystemPtr, fs);
+    write32(fs + hg->offProcessManager, pm);
+    write32(pm, parent);
+    write32(fs + hg->offTask, task);   // a script holds the field
+    write32(fs + hg->offRunningFieldMap, 1);
+    write32(fs + 0xD8, touchTask);
+    write32(touchTask + 0x10, data);
+    write32(data + 4, sub);
+    write32(sub + 0x10, subData);
+    auto touchUp = [&](uint32_t mode, uint32_t phase, uint32_t state) {
+        write32(data, mode | (phase << 8));
+        write32(subData, state);
+        return (pk_nds_field_state(hg, read32, write32, /*wildOff=*/0) & PK_NDS_FIELD_TOUCH) != 0;
+    };
+    CHECK(touchUp(2, 1, 0), "a Mart's list should float the touch screen in");
+    CHECK(!touchUp(2, 3, 0), "a Mart's list on its way out shouldn't");
+    CHECK(!touchUp(2, 6, 0), "a Mart's list still coming in shouldn't yet");
+    CHECK(touchUp(5, 1, 0), "the bank's pad should float the touch screen in");
+    CHECK(!touchUp(4, 1, 0), "the Dowsing Machine shouldn't");
+    CHECK(!touchUp(7, 1, 0), "the Union Room's screen shouldn't");
+    CHECK(touchUp(3, 1, 4), "a script's YES / NO should");
+    CHECK(touchUp(3, 1, 8), "a script's menu should");
+    CHECK(touchUp(3, 1, 9), "a script menu's picked button should keep it up");
+    CHECK(!touchUp(3, 1, 10), "a script menu's pick handed back shouldn't");
+    CHECK(!touchUp(3, 1, 1), "a script's text box shouldn't");
+    write32(fs + hg->offTask, 0);
+    CHECK(!touchUp(2, 1, 0), "no script, no Mart: a mode left behind shouldn't");
+}
+
+// Boundless Black 2's header: its builds' ARM9 sizes, and a game kit's build's (pk_nds_field_set_kit_arm9) while set.
+void testBoundlessKitBuildsArm9Size() {
+    static uint8_t head[0x30];
+    memcpy(head, "POKEMON B2", 10);
+    memcpy(head + 0xC, "IMWE", 4);
+    auto put = [](int at, uint32_t v) { for (int i = 0; i < 4; i++) head[at + i] = (uint8_t) (v >> (8 * i)); };
+    put(0x20, 0x1D0DA000u);
+    put(0x2C, 0x902A4u);
+    CHECK(pk_nds_boundless_black2(head, sizeof head), "v1.0.9's ARM9 size is a build's");
+    put(0x2C, 0x90400u);
+    CHECK(!pk_nds_boundless_black2(head, sizeof head), "an ARM9 size no build has gets no table");
+    pk_nds_field_set_kit_arm9(0x90400u);
+    CHECK(pk_nds_boundless_black2(head, sizeof head), "a kit's build's ARM9 size is taken");
+    CHECK(pk_nds_field_game_rom(head, sizeof head) != nullptr, "and runs on Black 2's table");
+    pk_nds_field_set_kit_arm9(0x10u);
+    CHECK(!pk_nds_boundless_black2(head, sizeof head), "a size out of range clears it");
+    pk_nds_field_set_kit_arm9(0x90400u);
+    pk_nds_field_set_kit_arm9(0);
+    CHECK(!pk_nds_boundless_black2(head, sizeof head), "cleared, it's gone");
+}
+
 int main() {
     testKitPortIsItsBasesPort();
+    testBoundlessKitBuildsArm9Size();
     testGen4FullExpRestoredOnFreshCoreWhenOffOrSplit();
     testGen5FullExpRestoredOnFreshCoreWhenOff();
     testGen4WildRatesRestoredAfterStateLoadResetOnSameMap();
     testGen5WildRatesRestoredAfterStateLoadResetOnSameZone();
     testGen4ActionCancelUnhooksArmedJobBeforeStateCapture();
     testDisarmLoadedRestoresArmedHookFromSavestateOnFreshCore();
-    testHeartGoldFieldTouchPrompts();
+    testKeptItcmPutBackAfterAJob();
+    testHgssFieldTouchScreens();
     if (failures) {
         fprintf(stderr, "pk_nds_field_test: %d failure(s)\n", failures);
         return 1;

@@ -30,10 +30,28 @@ internal fun defendingTypes(defType1: Int, defType2: Int, defType3: Int = TYPE_N
     return out
 }
 
-/** Combined effectiveness of an attacking type against a (possibly dual- or, in Too Many Types 2, triple-typed) defender. */
+/** Whether [defs] hold the running game's REVERSE type ([activeReverseType]), so every matchup against them turns around. */
+internal fun reversed(defs: List<Int>): Boolean = activeReverseType.let { it != TYPE_NONE && it in defs }
+
+/** One single-type matchup against a REVERSE defender, as Too Many Types 2 takes it: 2x -> ½x, ½x or 0x -> 2x, else 1x. */
+internal fun reversedPct(pct: Int): Int = when (pct) {
+    200 -> 50
+    50, 0 -> 200
+    else -> 100
+}
+
+/**
+ * Combined effectiveness of an attacking type against a (possibly dual- or, in Too Many Types 2, triple-typed) defender:
+ * each defending type's matchup multiplied, turned around first against a REVERSE-type defender ([reversedPct]).
+ */
 fun typeMultiplierPct(atkType: Int, defType1: Int, defType2: Int, defType3: Int = TYPE_NONE): Int {
+    val defs = defendingTypes(defType1, defType2, defType3)
+    val reverse = reversed(defs)
     var pct = 100
-    for (def in defendingTypes(defType1, defType2, defType3)) pct = pct * singleTypeMultiplierPct(atkType, def) / 100
+    for (def in defs) {
+        val single = singleTypeMultiplierPct(atkType, def)
+        pct = pct * (if (reverse) reversedPct(single) else single) / 100
+    }
     return pct
 }
 
@@ -77,8 +95,14 @@ fun moveMultiplierPct(moveName: String, atkType: Int, defType1: Int, defType2: I
     return when (key) {
         in FREEZE_DRY -> {
             val water = typeIdIgnoringCase("Water")
-            fun vs(def: Int) = if (water != TYPE_NONE && def == water) 200 else singleTypeMultiplierPct(atkType, def)
-            defendingTypes(defType1, defType2, defType3).fold(100) { pct, def -> pct * vs(def) / 100 }
+            val defs = defendingTypes(defType1, defType2, defType3)
+            val reverse = reversed(defs)
+            fun vs(def: Int): Int {
+                if (water != TYPE_NONE && def == water) return 200
+                val single = singleTypeMultiplierPct(atkType, def)
+                return if (reverse) reversedPct(single) else single
+            }
+            defs.fold(100) { pct, def -> pct * vs(def) / 100 }
         }
         in FLYING_PRESS -> {
             val fighting = typeIdIgnoringCase("Fighting")
@@ -235,7 +259,9 @@ fun itemDescription(id: Int): String = when (activeGame) {
     GameKind.CRYSTAL_LEGACY -> activeGen2.pokedex?.gen2?.let { Gen2Dex.itemDescription(it, id) }.orEmpty()
     // Mystery Dungeon: the cart's own words, read once and cached (PmdArt.loadItemText).
     GameKind.PMD_RED, GameKind.PMD_SKY, GameKind.PMD_TIME, GameKind.PMD_DARKNESS -> PmdArt.itemDescription(id)
-    else -> RomItemText.description(id)
+    // The DS games': the cart's own bag text, read with its names (NdsArt.Names.itemText; a TM's is its move's). Until
+    // 1.7.0 beta 2 they had none: the bag showed "TM27" and nothing else (a player's report, Platinum).
+    else -> if (activeGame.isDsGame) NdsArt.names?.itemText(id).orEmpty() else RomItemText.description(id)
 }
 
 // Display order/labels for Item.pocket (POCKET_* in Telemetry.kt), matching
@@ -244,8 +270,22 @@ val pocketOrder: List<Int> = listOf(POCKET_ITEMS, POCKET_POKE_BALLS, POCKET_TM_H
 
 /** The running game's bag tabs: [pocketOrder], or a game's own pockets where its bag shows more of them apart (Team Rocket
  * Edition 2026's eight, in its gBagPockets' order: [TEAM_ROCKET_V3_BAG_POCKET_ORDER]). */
-val activePocketOrder: List<Int> get() =
-    if (activeGame == GameKind.TEAM_ROCKET && teamRocketV3) TEAM_ROCKET_V3_BAG_POCKET_ORDER else pocketOrder
+val activePocketOrder: List<Int> get() = when {
+    activeGame == GameKind.TEAM_ROCKET && teamRocketV3 -> TEAM_ROCKET_V3_BAG_POCKET_ORDER
+    // The DS games' pockets as their bags show them (HeartGold / SoulSilver draw their own eight: HgssBagBody), so
+    // their Medicine, Mail and Battle Items get a tab rather than showing under ALL alone.
+    activeGame == GameKind.PLATINUM -> PLATINUM_BAG_POCKET_ORDER
+    activeGame.isGen5 -> GEN5_BAG_POCKET_ORDER
+    else -> pocketOrder
+}
+
+/** Platinum's bag: eight pockets (Gen4Reader's), in the game's order. */
+val PLATINUM_BAG_POCKET_ORDER: List<Int> = listOf(
+    POCKET_ITEMS, POCKET_MEDICINE, POCKET_POKE_BALLS, POCKET_TM_HM, POCKET_BERRIES, POCKET_MAIL, POCKET_BATTLE_ITEMS, POCKET_KEY_ITEMS,
+)
+
+/** Black / White and their sequels' bag: five pockets (Gen5Reader's; Poké Balls sit in Items), in the game's order. */
+val GEN5_BAG_POCKET_ORDER: List<Int> = listOf(POCKET_ITEMS, POCKET_MEDICINE, POCKET_TM_HM, POCKET_BERRIES, POCKET_KEY_ITEMS)
 
 fun pocketLabel(pocket: Int): String = when (pocket) {
     POCKET_ITEMS -> "Items"

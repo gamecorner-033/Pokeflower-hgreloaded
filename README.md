@@ -1,6 +1,6 @@
 # PokeFlower (Pokémon HeartGold Reloaded Edition)
 
-**PokeFlower** is a custom GPL-3.0 fork of [**PokeDaisy**](https://gitlab.com/pokedaisy/pokedaisy) (`v1.7.0-beta.1`), built specifically for **Pokémon HeartGold Reloaded** (`hg-engine` + custom WFC builds).
+**PokeFlower** is a custom GPL-3.0 fork of [**PokeDaisy**](https://gitlab.com/pokedaisy/pokedaisy) (`v1.7.1-beta.1`), built specifically for **Pokémon HeartGold Reloaded** (`hg-engine` + custom WFC builds).
 
 ## Features
 

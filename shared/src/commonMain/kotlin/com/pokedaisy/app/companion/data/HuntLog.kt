@@ -44,6 +44,8 @@ data class Hunt(
     val found: HuntShiny? = null,
     val status: HuntStatus = HuntStatus.ACTIVE,
     val ended: Long = 0,
+    /** What + and - add (OPTIONS > STEP, [HuntOdds.STEPS]): a horde of 5, a double battle's 2, HeartGold's three starters. */
+    val step: Int = 1,
 ) {
     /** Encounters an hour of play, null before a minute of it. */
     val perHour: Int? get() = if (playMillis < 60_000) null else (count * 3_600_000.0 / playMillis).toInt()
@@ -71,7 +73,7 @@ data class HuntLog(val hunts: List<Hunt> = emptyList()) {
         append("v1\n")
         hunts.forEach { h ->
             append("hunt\t${h.id}\t${h.method.name}\t${h.target}\t${clean(h.targetName)}\t${h.count}\t${h.odds}\t")
-            append("${h.playMillis}\t${h.status.name}\t${h.ended}\n")
+            append("${h.playMillis}\t${h.status.name}\t${h.ended}\t${h.step}\n")
             h.phases.forEach { append("phase\t${shiny(it)}\n") }
             h.found?.let { append("found\t${shiny(it)}\n") }
         }
@@ -97,6 +99,8 @@ data class HuntLog(val hunts: List<Hunt> = emptyList()) {
                             id = f[1].toLong(), method = HuntMethod.valueOf(f[2]), target = f[3].toInt(), targetName = f[4],
                             count = f[5].toInt().coerceAtLeast(0), odds = f[6].toInt().coerceAtLeast(0),
                             playMillis = f[7].toLong().coerceAtLeast(0), status = HuntStatus.valueOf(f[8]), ended = f[9].toLong(),
+                            // A hunt kept before STEP (ten fields) counts one at a time.
+                            step = f.getOrNull(10)?.toIntOrNull()?.takeIf { it in HuntOdds.STEPS } ?: 1,
                         )
                         "phase" -> hunts[hunts.lastIndex] = hunts.last().let { it.copy(phases = it.phases + shinyOf(f)) }
                         "found" -> hunts[hunts.lastIndex] = hunts.last().copy(found = shinyOf(f))
@@ -116,6 +120,9 @@ data class HuntLog(val hunts: List<Hunt> = emptyList()) {
 object HuntOdds {
     /** What the ODDS row offers: the games' own, then the usual bonuses (Gen 5's Shiny Charm, Masuda Gen 4 / 5, hacks' 1 in 4096). */
     val CHOICES = listOf(0, 8192, 4096, 2731, 1638, 1365, 1024, 512)
+
+    /** What the STEP row offers: + and - one at a time, a double battle's 2, HeartGold / SoulSilver's three starters, a horde. */
+    val STEPS = listOf(1, 2, 3, 4, 5, 6)
 
     /** The game's own odds: SHINY ODDS when it's set, else 1 in 8192 (Gen 2 to 5). */
     fun forGame(shinyOdds: Int?): Int = shinyOdds?.takeIf { it > 0 } ?: ShinyOdds.NORMAL
@@ -146,18 +153,39 @@ class HuntCounter {
     private var armed = false
     /** RESETS: the last try's Pokémon (personality), 0 = none. */
     private var lastRoll = 0L
+    /** RESETS: the battle's foe as last read while its try waits to be judged ([SETTLE_SAMPLES]), and how many reads. */
+    private var pendingFoe: MonView? = null
+    private var foeReads = 0
 
-    /** A state was loaded or the game restarted: what's on screen now is another moment (the battle and party start over). */
-    fun reset() {
+    /**
+     * A state was loaded or the game restarted: what's on screen now is another moment (the battle and party start over).
+     * A battle try still waiting ([pendingFoe]: the load came before it settled) is judged first: the tries it adds.
+     */
+    fun reset(): Int {
+        val add = pendingFoe?.let { judge(it) } ?: 0
         battleCounted = false
         battleShinyReported = false
         sinceBattle = Int.MAX_VALUE
         party = null
         armed = true
+        return add
+    }
+
+    /** RESETS: [mon] is the try armed by the last load: a new one (1), or the same as the last try (0, [Step.repeat]). */
+    private fun judge(mon: MonView): Int {
+        pendingFoe = null
+        foeReads = 0
+        if (!armed) return 0
+        armed = false
+        val same = mon.personality != 0L && mon.personality == lastRoll
+        lastRoll = mon.personality
+        return if (same) 0 else 1
     }
 
     /** A new hunt (or one picked up again): no try pending, no last Pokémon. */
     fun restart() {
+        pendingFoe = null
+        foeReads = 0
         reset()
         armed = false
         lastRoll = 0L
@@ -167,12 +195,10 @@ class HuntCounter {
         var add = 0
         var shiny: MonView? = null
         var repeat = false
-        // RESETS: the first Pokémon read after a load is the try; the same one as last time isn't a new one.
+        // RESETS: the first Pokémon after a load is the try; the same one as last time isn't a new one.
         fun rolled(mon: MonView) {
             if (method != HuntMethod.RESETS || !armed) return
-            armed = false
-            if (mon.personality != 0L && mon.personality == lastRoll) repeat = true else add++
-            lastRoll = mon.personality
+            if (judge(mon) == 1) add++ else repeat = true
         }
         if (inBattle) {
             sinceBattle = 0
@@ -180,15 +206,27 @@ class HuntCounter {
                 if (!battleCounted) {
                     battleCounted = true
                     if (method == HuntMethod.ENCOUNTERS) add += foes.size
-                    rolled(foes.first())
+                }
+                // A battle's first read can still be the battle before's foe (a loaded state's: the game fills its
+                // battlers a moment into the intro), the same one every load: "Same GOLBAT as last time" at Mewtwo, and
+                // no try counted after the first (1.7.0). The try is the foe once it has settled.
+                if (method == HuntMethod.RESETS && armed) {
+                    pendingFoe = foes.first()
+                    if (++foeReads >= SETTLE_SAMPLES) rolled(foes.first())
                 }
                 if (!battleShinyReported) foes.firstOrNull { it.shiny }?.let { shiny = it; battleShinyReported = true }
             }
         } else {
+            // A battle over before its try settled: its last read.
+            pendingFoe?.let(::rolled)
             battleCounted = false
             battleShinyReported = false
             if (sinceBattle < Int.MAX_VALUE) sinceBattle++
         }
+        // RESETS, back before the gift (a starter's bag, a save from before it): no party at all is a real reading then,
+        // so the Pokémon that joins next is the try. Only while a try is due, so a read of no party mid-game can't make
+        // the whole party look new.
+        if (!inBattle && partyNow.isEmpty() && armed) party = emptyMap()
         // The party: hatches and new members. Read only out of battle (a battle's party is the battle's order).
         if (!inBattle && partyNow.isNotEmpty() && partyNow.all { it.personality != 0L }) {
             val before = party
@@ -210,6 +248,14 @@ class HuntCounter {
 
     companion object {
         private val NONE = Step(0, null)
+        /** A RESETS battle's reads before its foe is the try (about a second each): the first can be stale. */
+        const val SETTLE_SAMPLES = 2
+        /** Frames the counter may step back without it being a reset (samples aren't in step with frames). */
+        private const val RESET_FRAMES = 120
+
+        /** The game reset itself between two samples: its frame counter (the GBA's gMain one, Gen 1 / 2's play time) went
+         * back by more than [RESET_FRAMES]. 0 = not read (the DS games), never a reset. */
+        fun resetBetween(before: Long, now: Long): Boolean = before > 0 && now > 0 && now + RESET_FRAMES < before
         /** Samples (about a second each) after a battle in which a new party member is taken as caught there. */
         const val JUST_CAUGHT_SAMPLES = 20
     }

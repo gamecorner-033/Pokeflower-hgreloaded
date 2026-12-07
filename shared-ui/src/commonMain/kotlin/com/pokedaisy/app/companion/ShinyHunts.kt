@@ -31,6 +31,8 @@ object ShinyHunts {
     private val lock = SynchronizedObject()
     private var generation = 0
     private var lastSampleAt = 0L
+    /** The last sample's frame counter ([HuntCounter.resetBetween]), 0 = none since a start or a load. */
+    private var lastFrames = 0L
     /** LOAD STATE waits until then (epoch ms) and while [shinyBattle] lasts. */
     private var holdUntil = 0L
     private var shinyBattle = false
@@ -85,6 +87,7 @@ object ShinyHunts {
         counter.restart()
         counter.reset()
         lastSampleAt = 0L
+        lastFrames = 0L
         holdUntil = 0L
         shinyBattle = false
     }
@@ -104,9 +107,13 @@ object ShinyHunts {
         }
         val gap = if (lastSampleAt == 0L) 0L else (now - lastSampleAt).coerceIn(0L, MAX_GAP_MILLIS)
         lastSampleAt = now
+        // The game reset itself (its own A + B + START + SELECT): its frame counter starts over, as after a state load.
+        // (A battle try still waiting is judged as it goes: [HuntCounter.reset]'s tries.)
+        val settled = if (HuntCounter.resetBetween(lastFrames, s.frameCounter)) counter.reset() else 0
+        lastFrames = s.frameCounter
         // [reads]: the game's shinies are read (SHINY ALERT's games); else only the time and the buttons count.
         val step = if (reads) counter.sample(h.method, s.inBattle, ShinyHunt.wild(s), s.battleOpponent, s.party) else HuntCounter.Step(0, null)
-        var next = h.copy(count = h.count + step.add, playMillis = h.playMillis + gap)
+        var next = h.copy(count = h.count + settled + step.add, playMillis = h.playMillis + gap)
         var found: Found? = null
         step.shiny?.let { mon ->
             holdUntil = now + HOLD_MILLIS
@@ -128,7 +135,10 @@ object ShinyHunts {
     /** A state was loaded or the game restarted: the battle and party start over, and a RESETS hunt waits for its next try. */
     fun stateLoaded(game: Int) = synchronized(lock) {
         if (game != generation) return@synchronized
-        counter.reset()
+        // A battle try the load cut short (its foe not settled yet) counts now.
+        val settled = counter.reset()
+        logState.value.active?.takeIf { settled > 0 }?.let { store(logState.value.with(it.copy(count = it.count + settled))) }
+        lastFrames = 0L
         shinyBattle = false
     }
 

@@ -147,10 +147,17 @@ int pk_api_wide_width(void);
 int pk_api_wide_height(void);
 /** Skip drawing for unshown fast-forward frames while retaining scene/RAM history. */
 void pk_api_wide_set_draw(bool draw);
+/** EXPAND MENUS: true keeps a menu screen's sides wide (its back layer carried on), false (the default) plain black. */
+void pk_api_wide_menu_wide(bool wide);
 bool pk_api_wide_skipped(void);
 int pk_api_wide_fault(void);
 bool pk_api_wide_wants_close(void);
 int pk_api_wide_scene(void);
+/** Whether that scene is a battle (its transition, the battle, a battle's own text) or a menu screen (a battle's
+ * party / bag too): AUTO ZOOM IN's per-kind rows. Game Boy's scene is enough for its text and menu; a DS uses its
+ * field bits. */
+bool pk_api_wide_in_battle(void);
+bool pk_api_wide_in_menu(void);
 
 /** Free/scenic flight uses the existing portable flight implementation and frame rendering.
  * Game thread between frames. Configure with verified FlightFns.words(); NULL/short input disables.

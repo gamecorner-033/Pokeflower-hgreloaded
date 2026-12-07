@@ -16,11 +16,13 @@ package com.pokedaisy.app.companion.data
 class Gen4World(
     wildRaw: List<String>,
     bossesRaw: List<String>,
-    private val heartGold: Boolean,
+    internal val heartGold: Boolean,
+    /** The cart this world is, for a RANDOMIZE copy of it ([DsRandomizer.shuffle]). */
+    private val code: String = "",
 ) : GuideWorld {
-    private class Slot(val min: Int, val max: Int, val species: IntArray)
+    internal class Slot(val min: Int, val max: Int, val species: IntArray)
 
-    private class EncSet(
+    internal class EncSet(
         val grassRate: Int, val grass: List<Slot>,
         /** Platinum: slots 3 / 4's day and night species. */
         val day: IntArray, val night: IntArray,
@@ -30,10 +32,10 @@ class Gen4World(
         val nightFish: Int,
     )
 
-    private class Wild(val maps: Map<Int, Int>, val sets: Map<Int, EncSet>)
+    internal class Wild(val maps: Map<Int, Int>, val sets: Map<Int, EncSet>)
 
     private val wildRows = wildRaw
-    private val wild: Wild by lazy {
+    internal val wild: Wild by lazy {
         val maps = HashMap<Int, Int>()
         val sets = HashMap<Int, EncSet>()
         fun ints(s: String) = s.split(',').filter { it.isNotEmpty() }.map { it.toInt() }.toIntArray()
@@ -87,45 +89,88 @@ class Gen4World(
         listOf(map, s.grassRate, s.surfRate)
     }.toIntArray()
 
+    /**
+     * OTHER VERSION (HeartGold / SoulSilver): every slot where [other]'s wild Pokémon differ from this game's, as
+     * [map header id, offset, this game's species, the other's] quads, the offsets in the game's loaded EncounterData
+     * (pokeheartgold include/wild_encounter.h: morning / day / night grass species from 0x14 / 0x2C / 0x44, two bytes
+     * each; surf, rock smash, old / good / super rod slots from 0x64 / 0x78 / 0x80 / 0x94 / 0xA8, four bytes each with
+     * the species at +2; the night fish at 0xC0). The core writes one or the other into the loaded table now and then
+     * (pk_nds_field.cpp), so each encounter can be either version's. Both games' tables are the generator's (the decomp's
+     * gs_enc_data.json, every HEARTGOLD / SOULSILVER branch), so no cart's data is added.
+     */
+    fun otherVersionSlots(other: Gen4World): IntArray {
+        if (!heartGold || !other.heartGold) return IntArray(0)
+        val out = ArrayList<Int>()
+        for ((map, setId) in wild.maps) {
+            val mine = wild.sets[setId] ?: continue
+            val theirs = other.wild.sets[setId] ?: continue
+            fun add(offset: Int, a: Int, b: Int) { if (a != b && a != 0 && b != 0) out += listOf(map, offset, a, b) }
+            mine.grass.zip(theirs.grass).forEachIndexed { i, (x, y) ->
+                for (t in 0 until minOf(3, x.species.size, y.species.size)) add(0x14 + t * 0x18 + i * 2, x.species[t], y.species[t])
+            }
+            fun water(base: Int, a: List<Slot>, b: List<Slot>) =
+                a.zip(b).forEachIndexed { i, (x, y) -> add(base + i * 4 + 2, x.species.firstOrNull() ?: 0, y.species.firstOrNull() ?: 0) }
+            water(0x64, mine.surf, theirs.surf)
+            water(0x78, mine.rock, theirs.rock)
+            for ((r, base) in listOf(0x80, 0x94, 0xA8).withIndex()) water(base, mine.rods.getOrNull(r)?.second.orEmpty(), theirs.rods.getOrNull(r)?.second.orEmpty())
+            add(0xC0, mine.nightFish, theirs.nightFish)
+        }
+        return out.toIntArray()
+    }
+
     /** NEXT BOSS's trainer id for boss [key] (the generator's: ROARK, WILL, ...). */
     fun trainer(key: String): Int = bosses.second[key] ?: error("no boss $key")
 
-    override fun encounters(group: Int, num: Int, progress: SaveProgress?): MapEncounters {
-        val set = wild.maps[num]?.let { wild.sets[it] } ?: return MapEncounters(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-        val time = timeOfDay(progress)
+    override fun encounters(group: Int, num: Int, progress: SaveProgress?): MapEncounters = encountersAt(num, timeOfDay(progress))
+
+    override fun wildMaps(): Collection<Int> = wild.maps.keys.sorted()
+
+    /** Morning, day and night (the AREA page's bits 0, 1 and 3). */
+    override fun encounterSets(num: Int): List<Pair<Int, MapEncounters>> =
+        listOf(0 to encountersAt(num, MORNING), 1 to encountersAt(num, DAY), 3 to encountersAt(num, NIGHT))
+
+    private fun encountersAt(num: Int, time: Int): MapEncounters {
+        val setId = wild.maps[num]
+        val set = setId?.let { wild.sets[it] } ?: return MapEncounters(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        // A Platinum the library's RANDOMIZE made: the cart's own species, slot for slot (levels and odds are the original's).
+        val cart = DsRandomizer.shuffle?.takeIf { code.isNotEmpty() && it.game.code == code }
+        fun cartAt(offset: Int, was: Int) = cart?.speciesAt(setId, offset) ?: was
         fun merge(rows: List<Triple<Int, IntRange, Int>>): List<EncounterSlot> =
             rows.filter { it.first != 0 }.groupBy { it.first }.map { (species, g) ->
                 EncounterSlot(species, g.minOf { it.second.first }, g.maxOf { it.second.last }, g.sumOf { it.third })
             }.sortedByDescending { it.percent }
         val grass = if (set.grassRate == 0) emptyList() else merge(set.grass.mapIndexed { i, s ->
             val species = when {
-                heartGold -> s.species.getOrElse(time) { s.species.first() }
+                heartGold -> cartAt(DsRandomizer.hgGrassOffset(time.coerceIn(0, 2), i), s.species.getOrElse(time) { s.species.first() })
                 i == 2 || i == 3 -> when (time) {
-                    DAY -> set.day.getOrElse(i - 2) { s.species[0] }
-                    NIGHT -> set.night.getOrElse(i - 2) { s.species[0] }
-                    else -> s.species[0]
+                    DAY -> cartAt(DsRandomizer.dayOffset(i - 2), set.day.getOrElse(i - 2) { s.species[0] })
+                    NIGHT -> cartAt(DsRandomizer.nightOffset(i - 2), set.night.getOrElse(i - 2) { s.species[0] })
+                    else -> cartAt(DsRandomizer.grassOffset(i), s.species[0])
                 }
-                else -> s.species[0]
+                else -> cartAt(DsRandomizer.grassOffset(i), s.species[0])
             }
             Triple(species, s.min..s.max, LAND_ODDS[i])
         })
-        fun water(rate: Int, slots: List<Slot>, odds: List<Int>, night: Int = -1) =
+        fun water(rate: Int, slots: List<Slot>, odds: List<Int>, night: Int = -1, offset: (Int) -> Int? = { null }) =
             if (rate == 0) emptyList() else merge(slots.mapIndexed { i, s ->
-                val species = if (i == night && set.nightFish != 0 && time == NIGHT) set.nightFish else s.species[0]
+                val species = if (i == night && set.nightFish != 0 && time == NIGHT) cartAt(DsRandomizer.HG_NIGHT_FISH_OFFSET, set.nightFish)
+                else offset(i)?.let { cartAt(it, s.species[0]) } ?: s.species[0]
                 Triple(species, s.min..s.max, odds.getOrElse(i) { 0 })
             })
         val (old, good, superRod) = set.rods
+        fun rod(which: Int, slot: Int) = if (heartGold) DsRandomizer.hgRodOffset(which, slot) else DsRandomizer.rodOffset(which, slot)
         return MapEncounters(
             grass = grass,
-            water = water(set.surfRate, set.surf, WATER_ODDS),
-            rockSmash = water(set.rockRate, set.rock, ROCK_SMASH_ODDS),
-            oldRod = water(old.first, old.second, if (heartGold) HG_ROD_ODDS else PT_OLD_ROD_ODDS),
-            goodRod = water(good.first, good.second, if (heartGold) HG_ROD_ODDS else PT_ROD_ODDS, night = if (heartGold) 3 else -1),
-            superRod = water(superRod.first, superRod.second, if (heartGold) HG_ROD_ODDS else PT_ROD_ODDS, night = if (heartGold) 1 else -1),
+            water = water(set.surfRate, set.surf, WATER_ODDS) { if (heartGold) DsRandomizer.hgSurfOffset(it) else DsRandomizer.surfOffset(it) },
+            rockSmash = water(set.rockRate, set.rock, ROCK_SMASH_ODDS) { if (heartGold) DsRandomizer.hgRockOffset(it) else null },
+            oldRod = water(old.first, old.second, if (heartGold) HG_ROD_ODDS else PT_OLD_ROD_ODDS) { rod(0, it) },
+            goodRod = water(good.first, good.second, if (heartGold) HG_ROD_ODDS else PT_ROD_ODDS, night = if (heartGold) 3 else -1) { rod(1, it) },
+            superRod = water(superRod.first, superRod.second, if (heartGold) HG_ROD_ODDS else PT_ROD_ODDS, night = if (heartGold) 1 else -1) { rod(2, it) },
         )
     }
 
-    override fun party(trainer: Int, progress: SaveProgress?): List<TrainerMon> = bosses.first[trainer].orEmpty()
+    override fun party(trainer: Int, progress: SaveProgress?): List<TrainerMon> =
+        DsRandomizer.shuffle?.takeIf { code.isNotEmpty() && it.game.code == code }?.team(trainer) ?: bosses.first[trainer].orEmpty()
 
     override fun clockNote(progress: SaveProgress?): String = when (timeOfDay(progress)) {
         MORNING -> "MORNING"
@@ -157,9 +202,10 @@ class Gen4World(
     }
 }
 
-val PLATINUM_WORLD = Gen4World(PT_WILD_RAW, PT_BOSSES_RAW, heartGold = false)
-val HEARTGOLD_WORLD = Gen4World(HG_WILD_RAW, HG_BOSSES_RAW, heartGold = true)
-val SOULSILVER_WORLD = Gen4World(SS_WILD_RAW, HG_BOSSES_RAW, heartGold = true)
+// The League's rematch teams (<KEY>_2, scripts/gen_gen4_rematch.py) ride along with the first ones.
+val PLATINUM_WORLD = Gen4World(PT_WILD_RAW, PT_BOSSES_RAW + PT_REMATCH_RAW, heartGold = false, code = "CPUE")
+val HEARTGOLD_WORLD = Gen4World(HG_WILD_RAW, HG_BOSSES_RAW + HG_REMATCH_RAW, heartGold = true, code = "IPKE")
+val SOULSILVER_WORLD = Gen4World(SS_WILD_RAW, HG_BOSSES_RAW + HG_REMATCH_RAW, heartGold = true, code = "IPGE")
 
 /** A boss NEXT BOSS shows: done once [done] is set, or by [doneIf]; its team is [world]'s for boss [key]. */
 internal fun gen4Boss(world: Gen4World, title: String, where: String, key: String, done: Int, doneIf: ((SaveProgress) -> Boolean)? = null): Boss =

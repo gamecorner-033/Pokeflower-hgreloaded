@@ -27,7 +27,7 @@ test-old3ds:
 	cmake --build $(BUILD)/old3ds-tests -j4
 	ctest --test-dir $(BUILD)/old3ds-tests --output-on-failure
 
-.PHONY: preview library-preview docs-shots test-scroll test-save 3ds-dev cia test-shiny test-roms test-gbguide test-gbdex test-dex test-font test-card-scale test-tr 3ds decomps fixture-roms azahar-test azahar-battle-test tables clean
+.PHONY: preview library-preview docs-shots test-scroll test-save test-lib-saves 3ds-dev cia test-shiny test-roms test-gbguide test-gbdex test-dex test-font test-card-scale test-tr 3ds decomps fixture-roms azahar-test azahar-battle-test tables clean
 
 $(BUILD)/pd_font_test: core/pd_canvas.c core/pd_canvas.h core/pd_font.h core/pd_font_gen.c test/font_test.c
 	@mkdir -p $(BUILD)
@@ -116,7 +116,8 @@ test-stats: $(BUILD)/pd_stats_test
 
 $(BUILD)/pd_preview: $(CORE_SRC) $(wildcard core/*.h) desktop/pd_preview.c desktop/pd_png.c desktop/pd_png.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $(CORE_SRC) desktop/pd_preview.c desktop/pd_png.c -lm
+	# -Icore: linux/pd_env.h (the host contract the preview draws against) includes core/pd_achievements.h.
+	$(CC) $(CFLAGS) -Icore -o $@ $(CORE_SRC) desktop/pd_preview.c desktop/pd_png.c -lm
 
 # The library on real files (both screens a PNG per page): ROMs and saves are read where they are, never written - the
 # save tools' writes land in build/library-shots/. LIBRARY_ROMS / LIBRARY_SAVES move them.
@@ -340,9 +341,59 @@ clean:
 	rm -rf $(BUILD) ctr/build ctr/build-dev ctr/pokedaisy.3dsx ctr/pokedaisy.cia ctr/pokedaisy-dev.3dsx
 
 # Optional host capability: the default 3DS settings remain available.
+$(BUILD)/pd_twl_test: core/pd_twl.c core/pd_twl.h test/twl_test.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ core/pd_twl.c test/twl_test.c
+
+.PHONY: test-twl
+test-twl: $(BUILD)/pd_twl_test
+	$(BUILD)/pd_twl_test
+
+$(BUILD)/pd_ds_save_test: core/pd_save_ds.c core/pd_save_ds.h test/ds_save_test.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ core/pd_save_ds.c test/ds_save_test.c
+
+.PHONY: test-ds-save
+test-ds-save: $(BUILD)/pd_ds_save_test
+	$(BUILD)/pd_ds_save_test
+
+$(BUILD)/pd_ds_art_test: core/pd_ds_art.c core/pd_ds_art.h core/pd_ds_art_tables.h core/pd_nds.c core/pd_nds.h core/pd_save_ds.c core/pd_save_ds.h core/pd_experience.c core/pd_experience_gen.c core/pd_experience.h desktop/pd_png.c test/ds_art_test.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -o $@ core/pd_ds_art.c core/pd_nds.c core/pd_save_ds.c core/pd_experience.c core/pd_experience_gen.c desktop/pd_png.c test/ds_art_test.c
+
+.PHONY: test-ds-art
+test-ds-art: $(BUILD)/pd_ds_art_test
+	$(BUILD)/pd_ds_art_test
+
+# PATCH A ROM's BPS reader (pd_bps.c) on hand-built patches: every action, the CRCs, damaged patches refused.
+$(BUILD)/pd_bps_test: core/pd_bps.c core/pd_bps.h test/bps_test.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ core/pd_bps.c test/bps_test.c
+
+.PHONY: test-bps
+test-bps: $(BUILD)/pd_bps_test
+	$(BUILD)/pd_bps_test
+
+# PAL PARK / POKé TRANSFER's records and the DS companion's live PC moves (pd_ds_save.c), on a save image the test builds.
+$(BUILD)/pd_ds_tools_test: $(CORE_SRC) $(wildcard core/*.h) test/ds_tools_test.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $(CORE_SRC) test/ds_tools_test.c -lm
+
+.PHONY: test-ds-tools
+test-ds-tools: $(BUILD)/pd_ds_tools_test
+	$(BUILD)/pd_ds_tools_test
+
 $(BUILD)/pd_host_display_test: $(CORE_SRC) $(wildcard core/*.h) test/host_display_test.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(CORE_SRC) test/host_display_test.c -lm
+
+# The save tools offer only the carts the library knows as retail (a 16 MB hack's save can be its own layout).
+test-lib-saves: $(BUILD)/pd_lib_saves_pick_test
+	$(BUILD)/pd_lib_saves_pick_test
+
+$(BUILD)/pd_lib_saves_pick_test: $(CORE_SRC) $(wildcard core/*.h) test/lib_saves_pick_test.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $(CORE_SRC) test/lib_saves_pick_test.c -lm
 
 # gamedata/ phase 2: the generated configs equal the hand-written ones they replaced.
 $(BUILD)/pd_configs_gen_test: $(CORE_SRC) $(wildcard core/*.h) test/configs_gen_test.c

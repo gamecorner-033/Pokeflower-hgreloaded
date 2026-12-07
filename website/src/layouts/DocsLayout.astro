@@ -67,6 +67,8 @@ const pageTitle = (slug: string) => docs.pages.find((p: any) => p.slug === slug)
 <style is:global>
 
   .docs { display: grid; grid-template-columns: 270px minmax(0, 1fr) 210px; gap: 36px; padding: 40px 0 24px; align-items: start; }
+  /* Larger screens: the docs take the whole width, a margin each side. */
+  @media (min-width: 1264px) { .container.docs { width: calc(100% - 64px); } }
   .docs-nav, .docs-toc { position: sticky; top: 100px; max-height: calc(100vh - 120px); overflow: auto; scrollbar-width: thin; }
   .docs-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 4px 10px 12px 4px; min-width: 0; }
   .docs-menu-toggle { display: none; cursor: pointer; list-style: none; }
@@ -99,15 +101,15 @@ const pageTitle = (slug: string) => docs.pages.find((p: any) => p.slug === slug)
   .doc { padding: clamp(20px, 4vw, 48px); }
   .doc-crumb { font-size: var(--t-xs); color: var(--red); letter-spacing: 0.0625em; margin-bottom: 10px; }
   .doc-crumb a { text-decoration: none; }
-  .doc-title { font-size: var(--t-xl); letter-spacing: 0.0625em; text-shadow: var(--bold); margin-bottom: 12px; }
-  .doc-summary { font: 20px/1.5 var(--font-read); color: var(--ink-2); margin-bottom: 8px; max-width: 62ch; }
+  .doc-title { font-size: var(--t-xl); letter-spacing: 0.0625em; font-weight: 700; margin-bottom: 12px; }
+  .doc-summary { font: 20px/1.5 var(--font-read); color: var(--ink-2); margin-bottom: 8px; }
 
   /* Reading text: Atkinson Hyperlegible, a comfortable measure and line height. */
-  .prose { font: 18px/1.7 var(--font-read); color: var(--ink); max-width: 70ch; }
+  .prose { font: 18px/1.7 var(--font-read); color: var(--ink); }
   .prose strong { font-weight: 700; }
-  .prose .d-h2 { position: relative; font-family: var(--font-pixel); font-size: var(--t-l); letter-spacing: 0.0625em; text-shadow: var(--bold); margin: 44px 0 14px; padding-top: 18px; border-top: var(--px) solid var(--line); scroll-margin-top: 100px; }
+  .prose .d-h2 { position: relative; font-family: var(--font-pixel); font-size: var(--t-l); letter-spacing: 0.0625em; font-weight: 700; margin: 44px 0 14px; padding-top: 18px; border-top: var(--px) solid var(--line); scroll-margin-top: 100px; }
   .prose .d-h3 { font-family: var(--font-pixel); font-size: var(--t-m); letter-spacing: 0.0625em; margin: 28px 0 8px; color: var(--ink); scroll-margin-top: 100px; }
-  .prose .d-anchor { position: absolute; left: -0.9em; color: var(--muted); text-decoration: none; text-shadow: none; opacity: 0; }
+  .prose .d-anchor { position: absolute; left: -0.9em; color: var(--muted); text-decoration: none; font-weight: 400; text-shadow: none; opacity: 0; }
   .prose .d-h2:hover .d-anchor { opacity: 1; }
   .prose .d-p { margin: 0 0 16px; }
   .prose .d-list { margin: 0 0 16px; padding-left: 1.4em; }
@@ -147,7 +149,7 @@ const pageTitle = (slug: string) => docs.pages.find((p: any) => p.slug === slug)
   .doc-edit { margin-top: 18px; font-size: var(--t-xs); color: var(--muted); }
   .doc-langs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 18px; font-size: var(--t-xs); }
   .doc-langs a { color: var(--blue); }
-  .doc-langs span { color: var(--ink); text-shadow: var(--bold); }
+  .doc-langs span { color: var(--ink); font-weight: 700; }
 
   @media (max-width: 1180px) {
     .docs { grid-template-columns: 250px minmax(0, 1fr); }

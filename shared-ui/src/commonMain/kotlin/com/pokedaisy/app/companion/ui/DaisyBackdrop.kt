@@ -3,12 +3,6 @@ package com.pokedaisy.app.companion.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -17,6 +11,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.pokedaisy.app.companion.ui.theme.themed
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
@@ -46,17 +41,13 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun DaisyBackdrop(logos: Boolean = false) {
-    val clock = rememberInfiniteTransition(label = "daisy-backdrop")
     // Seconds into a 10-minute loop: every drift and turn below is a whole number of times round it.
-    val raw = clock.animateFloat(
-        0f, LOOP_S, infiniteRepeatable(tween((LOOP_S * 1000).toInt(), easing = LinearEasing), RepeatMode.Restart),
-        label = "daisy-clock",
-    )
+    val steps = rememberSteps((1000 / TICKS_PER_S).toInt())
     // The drawing reads it in TICKS_PER_S steps, not every frame: the blobs drift a few pixels a second and the logos
     // turn in steps half a second apart, yet at 60 frames a second the whole screen was drawn again for every frame -
     // the Retroid Pocket Classic's GPU spent 15 ms of each 16 on it, behind menus standing still (2026-11-22). Read in
     // the draw only, so a step redraws the backdrop's layer and nothing is composed again.
-    val stepped = remember(raw) { derivedStateOf { floor(raw.value * TICKS_PER_S) / TICKS_PER_S } }
+    val stepped = remember(steps) { derivedStateOf { (steps.value / TICKS_PER_S) % LOOP_S } }
     // Dark mode: the same page at night - deep ink, the blobs as dim glows, the dots and logos fainter. A theme with
     // a dark page of its own (HALLOWEEN) keeps it then, a little deeper.
     val theme = com.pokedaisy.app.companion.ui.theme.AppColors.theme
@@ -75,6 +66,8 @@ fun DaisyBackdrop(logos: Boolean = false) {
     }
     val blobs = colors.mapIndexed { i, c -> BLOB_PLACES[i % BLOB_PLACES.size].let { b -> Blob(b.x, b.y, b.yw, b.r, c, b.delay) } }
     val logo = motifBitmap(theme.motif)
+    // A theme with several pictures (CHRISTMAS): the petals take them in turn.
+    val pictures = if (theme.motif != null && theme.moreMotifs.isNotEmpty()) (listOf(theme.motif) + theme.moreMotifs).map { motifBitmap(it) } else listOf(logo)
     // Its own offscreen layer: a tick redraws the backdrop alone (not the menus over it), and a frame of the menus
     // (a scroll, a cursor) puts the backdrop up as one picture instead of painting its blobs and dots again.
     Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
@@ -101,19 +94,20 @@ fun DaisyBackdrop(logos: Boolean = false) {
         }
         drawRect(dotBrush(1.dp.toPx().roundToInt().coerceAtLeast(1), 12.dp.toPx().roundToInt().coerceAtLeast(4), dark))
         if (logos) {
-            for (petal in PETALS) {
+            for ((i, petal) in PETALS.withIndex()) {
+                val pic = pictures[i % pictures.size]
                 // The site's float: up 60 px and back while turning once, in 48 steps.
                 val phase = floor((((t + petal.delay) / petal.duration) % 1f) * 48f) / 48f
                 val lift = -60.dp.toPx() * (1 - abs(2 * phase - 1))
                 // A 16-pixel motif at twice the cell, as big as the 32-pixel mark.
-                val cell = max(1, (petal.scale * 2.dp.toPx() * 32 / logo.width).roundToInt())
-                val side = cell * logo.width
+                val cell = max(1, (petal.scale * 2.dp.toPx() * 32 / pic.width).roundToInt())
+                val side = cell * pic.width
                 val x = petal.x / 100f * size.width
                 val y = petal.y / 100f * size.height + lift
                 translate(x, y) {
                     rotate(phase * 360f, pivot = Offset(side / 2f, side / 2f)) {
                         drawImage(
-                            logo, dstOffset = IntOffset.Zero, dstSize = IntSize(side, side),
+                            pic, dstOffset = IntOffset.Zero, dstSize = IntSize(side, side),
                             alpha = when {
                                 theme.motif != null -> if (dark) MOTIF_NIGHT_ALPHA else MOTIF_ALPHA
                                 dark -> NIGHT_LOGO_ALPHA
@@ -208,3 +202,29 @@ private fun dotBrush(dot: Int, step: Int, dark: Boolean = false): Brush {
 }
 
 private val dotBrushes = HashMap<Triple<Int, Int, Boolean>, Brush>()
+
+/** The loading cover's colours (the app's `GameStartCover`, plain views): [DaisyBackdrop]'s page for [theme] (the THEME the
+ * player picked, in light or dark mode), its buttons' colour for the spinner and the text that reads on that page (the
+ * user's call, 2026-12-03: the loading screen in the theme's colours). ARGB ints. */
+data class LoadingCoverColors(val page: Int, val accent: Int, val text: Int) {
+    companion object {
+        fun of(
+            theme: com.pokedaisy.app.companion.ui.theme.ThemeSpec = com.pokedaisy.app.companion.ui.theme.AppColors.chosen,
+            night: Boolean = com.pokedaisy.app.companion.ui.theme.DarkMode.on,
+        ): LoadingCoverColors {
+            val plain = theme.hue == null && !theme.darkPage
+            val page = when {
+                theme.darkPage -> if (night) androidx.compose.ui.graphics.lerp(theme.page, NIGHT_PAGE, 0.4f) else theme.page
+                // DaisyBackdrop's OptionColors.tint(NIGHT_PAGE), with the picked theme rather than the one drawn in a game.
+                night -> if (plain) DAISY_NIGHT_PAGE else theme.hue?.let { NIGHT_PAGE.themed(it, theme.wash) } ?: NIGHT_PAGE
+                else -> theme.page
+            }
+            val style = com.pokedaisy.app.companion.ui.theme.themedStylePalette(
+                com.pokedaisy.app.companion.ui.theme.UiStyles.current, night, theme.hue, accent = theme.accentHue,
+            )
+            val accent = style?.titleFill ?: Color(0xFF3D6FE0)
+            val text = if (night || theme.darkPage) Color.White else Color(0xFF1C2230)
+            return LoadingCoverColors(page.toArgb(), accent.toArgb(), text.toArgb())
+        }
+    }
+}

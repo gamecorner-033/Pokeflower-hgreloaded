@@ -34,6 +34,9 @@ class BattleCursorTest {
             "clover_battle" to NATIVE_CLOVER, "elysium_a_battle" to NATIVE_ELYSIUM_A, "elysium_b_battle" to NATIVE_ELYSIUM_B,
             "rhythm_battle" to NATIVE_RHYTHM, "rhythm_v1_6_0_battle" to NATIVE_RHYTHM_V1_6_0,
             "oops_all_eevees_battle" to NATIVE_OOPS_ALL_EEVEES,
+            "super_dark_worship_battle" to NATIVE_SUPER_DARK_WORSHIP, "frlg_plus_battle" to NATIVE_FRLG_PLUS,
+            "pisces_battle" to NATIVE_PISCES, "azoth_battle" to NATIVE_AZOTH,
+            "platinum_emerald_battle" to NATIVE_PLATINUM_EMERALD,
             "recharged_yellow_v180_battle" to NATIVE_RECHARGED_YELLOW_V1_8_0, "recharged_yellow_v190_battle" to NATIVE_RECHARGED_YELLOW_V1_9_0,
             "recharged_yellow_v194_battle" to NATIVE_RECHARGED_YELLOW_V1_9_4, "recharged_yellow_battle" to NATIVE_RECHARGED_YELLOW_V1_9_7,
             "mariomon_v1_5_1_battle" to NATIVE_MARIOMON_V1_5_1, "mariomon_v1_5_2_battle" to NATIVE_MARIOMON_V1_5_2, "mariomon_v1_3_battle" to NATIVE_MARIOMON_V1_3,
@@ -65,6 +68,8 @@ class BattleCursorTest {
             // PP (headless, 2026-11-15).
             "epsilon_emerald_battle" to NATIVE_EPSILON_EMERALD,
             "epsilon_emerald_v1_0_3_battle" to NATIVE_EPSILON_EMERALD_V1_0_3,
+            "epsilon_emerald_v1_0_4_battle" to NATIVE_EPSILON_EMERALD_V1_0_4,
+            "epsilon_emerald_v1_0_5_battle" to NATIVE_EPSILON_EMERALD_V1_0_5,
         ).forEach { (fixture, cfg) ->
             val ram = FixtureMemoryReader.load(fixture)
             assertEquals(fixture, 0, ram.readCoreMemory(cfg.actionCursor, 1)[0].toInt())
@@ -110,5 +115,30 @@ class BattleCursorTest {
         val cfg = NATIVE_SAPPHIRE
         assertTrue(cfg.hasBattleInputAddrs)
         assertEquals(cfg.handleInputChooseAction or 1, u32le(ram.readCoreMemory(cfg.battlerControllerFuncs, 4), 0))
+    }
+
+    /** A hack found by its own game code and hash hands out its cursors like any hash-matched hack: Ultra Violet
+     * (PUVV) never did, so its battle buttons walked the menus and HIDE BATTLE MENU stayed hidden (a player's report,
+     * 1.7.0 beta 1). Detected from the ROM file over its battle fixture. */
+    @Test
+    fun `Ultra Violet detected from its ROM hands out its battle cursors`() {
+        val file = java.io.File(RETAIL_ROM_DIR + "Pokemon Ultra Violet (v1.22).gba")
+        org.junit.Assume.assumeTrue("Ultra Violet's ROM isn't here", file.isFile)
+        val bytes = file.readBytes()
+        val bus = RomFileReader(bytes).withRam(FixtureMemoryReader.load("ultra_violet_battle"))
+        val before = EmulatorCore.current
+        EmulatorCore.current = object : EmulatorCore {
+            override fun readBytes(addr: Long, len: Int) = bus.readCoreMemory(addr, len)
+            override fun readInto(addr: Long, dst: ByteArray): Boolean { bus.readCoreMemory(addr, dst.size).copyInto(dst); return true }
+            override fun romCode() = String(bytes, 0xAC, 4, Charsets.US_ASCII)
+            override fun romSize() = bytes.size.toLong()
+            override fun platform() = EmulatorCore.PLATFORM_GBA
+            override fun romRead(off: Long, len: Int): ByteArray? = null
+        }
+        try {
+            val sampler = TelemetrySampler()
+            sampler.sample(bus)
+            assertEquals(NATIVE_ULTRA_VIOLET.actionCursor to NATIVE_ULTRA_VIOLET.moveCursor, sampler.knownCursorAddrs)
+        } finally { EmulatorCore.current = before }
     }
 }
