@@ -39,12 +39,12 @@ for slice in "ios-arm64 iphoneos" "ios-arm64-simulator iphonesimulator"; do
         -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         -DPK_NDS_ANGLE_INCLUDE="$out/angle/include" >/dev/null
-    cmake --build "$build" --target pk_api mgba pk_ra_client core pk_nds -j "$jobs"
+    cmake --build "$build" --target pk_api mgba pk_ra_client core pk_nds slirp -j "$jobs"
     mkdir -p "$out/$name"
     # One archive, so Kotlin and Xcode link a single library.
     libtool -static -o "$out/$name/libpkcore.a" "$build/libpk_api.a" "$build/mgba/libmgba.a" \
         "$build/libpk_ra_client.a" "$build/libpk_ra_requests.a" "$build/librcheevos.a" \
-        "$build/libpk_nds.a" "$build/melonds/src/libcore.a" "$build/melonds/src/teakra/src/libteakra.a"
+        "$build/libpk_nds.a" "$build/slirp/libslirp.a" "$build/melonds/src/libcore.a" "$build/melonds/src/teakra/src/libteakra.a"
 done
 
 mkdir -p "$out/include"
