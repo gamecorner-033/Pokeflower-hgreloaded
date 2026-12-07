@@ -228,6 +228,10 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
         set(v) {
             if (field == v) return
             field = v
+            if (safeDisplayMode) {
+                renderer.setSmoothing(null)
+                return
+            }
             renderer.setSmoothing(ScreenShaders.smoothingPasses(v)?.map { pass ->
                 LoadedPass(pass, shaderAssets.getOrPut(pass.asset) {
                     context.assets.open("shaders/" + pass.asset).use { it.readBytes().decodeToString() }
@@ -239,10 +243,23 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
     /** A smoothing pass with its file's text (read on the UI thread; compiled on the GL thread). */
     private class LoadedPass(val pass: ScreenShaders.SmoothPass, val source: String)
 
+    private val safeDisplayMode = Prefs(context).safeDisplay
+
     init {
-        // ES 3 where the GPU has it (SMOOTHING's shaders are GLSL ES 3.00, ScaleFX draws into half
-        // floats); every other pass is GLSL ES 1.00, which an ES 3 context runs as well.
-        setEGLContextClientVersion(if (GlCaps.gles3(context)) 3 else 2)
+        if (safeDisplayMode) {
+            // Low-RAM / Safe Display mode (e.g. Allwinner H700 / Mali-G31):
+            // GLES 2.0 + RGB_565 (no depth/stencil) + 360x240 fixed buffer cuts contiguous CMA
+            // swapchain allocations by ~8x to prevent disp_dma_map_core (dma_map_sg failed:0) black screens.
+            setEGLContextClientVersion(2)
+            setEGLConfigChooser(5, 6, 5, 0, 0, 0)
+            holder.setFormat(android.graphics.PixelFormat.RGB_565)
+            holder.setFixedSize(360, 240)
+            preserveEGLContextOnPause = false
+        } else {
+            // ES 3 where the GPU has it (SMOOTHING's shaders are GLSL ES 3.00, ScaleFX draws into half
+            // floats); every other pass is GLSL ES 1.00, which an ES 3 context runs as well.
+            setEGLContextClientVersion(if (GlCaps.gles3(context)) 3 else 2)
+        }
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
     }

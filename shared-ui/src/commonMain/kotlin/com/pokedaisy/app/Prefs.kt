@@ -779,6 +779,11 @@ class Prefs(
         get() = p.getBoolean("relaxed_audio_buffer", false)
         set(v) = p.edit().putBoolean("relaxed_audio_buffer", v).apply()
 
+    /** SAFE DISPLAY (LOW-RAM): RGB_565 + 360x240 EGL surface + GLES 2 + no FBOs (~8x less CMA memory on H700/Mali-G31). */
+    var safeDisplay: Boolean
+        get() = p.getBoolean("safe_display", false)
+        set(v) = p.edit().putBoolean("safe_display", v).apply()
+
     /** Applies the 1-click Low-End Mode preset while leaving every individual toggle editable afterward. */
     fun applyLowEndMode(on: Boolean) {
         lowEndMode = on
@@ -790,12 +795,14 @@ class Prefs(
             companionPollMode = 1
             ffMusicMode = FfMusicMode.SPED_UP
             relaxedAudioBuffer = true
+            safeDisplay = true
         } else {
             dsCore = com.pokedaisy.app.companion.DsCore.AUTO
             dsFrameSkip = 0
             companionPollMode = 0
             ffMusicMode = FfMusicMode.STEADY
             relaxedAudioBuffer = false
+            safeDisplay = false
         }
     }
 

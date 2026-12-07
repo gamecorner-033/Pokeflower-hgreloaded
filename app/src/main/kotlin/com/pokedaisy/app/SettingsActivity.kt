@@ -1059,9 +1059,16 @@ class SettingsActivity : ComponentActivity() {
             // One-click Low-End Mode preset for budget Android handhelds (e.g. RG34XXSP / Mali-G31 / 2 GB RAM).
             SettingRow(
                 "LOW-END MODE", onOff(prefs.lowEndMode),
-                subtitle = "1-click preset: DSperate, 1x res, skip 1, low poll, relaxed audio",
+                subtitle = "1-click preset: Safe Display, DSperate, 1x res, skip 1, low poll",
             ) {
                 prefs.applyLowEndMode(!prefs.lowEndMode)
+                revision++
+            }.takeIf { com.pokedaisy.app.companion.data.TelemetrySampler.NDS_SUPPORT },
+            SettingRow(
+                "SAFE DISPLAY", onOff(prefs.safeDisplay),
+                subtitle = "Low-RAM 16-bit surface (fixes H700/Mali black screens; restarts on launch)",
+            ) {
+                prefs.safeDisplay = !prefs.safeDisplay
                 revision++
             }.takeIf { com.pokedaisy.app.companion.data.TelemetrySampler.NDS_SUPPORT },
             // Individual Low-End / Performance toggles (can be customized independently of the preset).
