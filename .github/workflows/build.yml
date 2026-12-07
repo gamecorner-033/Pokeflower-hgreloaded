@@ -100,7 +100,7 @@ jobs:
       - name: Init Windows submodules
         run: |
           git config --global --add safe.directory '*'
-          git submodule update --init third_party/mgba third_party/armgba third_party/zlib third_party/melonds third_party/dsperate-lr
+          git submodule update --init third_party/mgba third_party/armgba third_party/zlib third_party/melonds third_party/dsperate-lr third_party/rcheevos
       - name: Build & package Windows zip
         run: |
           chmod +x scripts/ci/windows.sh windows/package.sh

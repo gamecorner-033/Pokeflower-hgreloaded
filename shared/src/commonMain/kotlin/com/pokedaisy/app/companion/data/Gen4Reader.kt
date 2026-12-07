@@ -187,7 +187,8 @@ data class Gen4Battle(
  * its battle copy: the party record it came from, HP, item, level, stats, types, stages, moves with PP, ability) in two
  * groups - the player's six from [offPlayerObjs], the foe's from [offFoeObjs] ([offFoeCount] of them) - each in battle
  * order: the Pokémon out first (a switch reorders them: headless, SHIFT to SYLVEON put its object first). [offActive]
- * points at the active slots ({ first, second or 0xFF }: a double has a second). The BattleSetup it got ([offSetup]) starts
+ * points at the active slots ({ first, second or 0xFF }); in a double the second can read 0xFF all battle (a trainer's double,
+ * headless), and then the two out on each side are the first two objects. The BattleSetup it got ([offSetup]) starts
  * with the battle type; the parties ([offParties]: the player's, the foe's) are the save's Party struct. Found headless on
  * Origin HeartGold (wild battles against PIDGEY and AZUMARILL, a trainer's BIDOOF): Leer took the foe's Defense stage
  * 6 -> 5, Agility the user's Speed 6 -> 8, a Tackle its HP and PP.
@@ -224,6 +225,8 @@ data class Gen4ManagedBattle(
     /** Another of its UI objects (manager +0x234): the waiting panel's handler at +0x57C ([readManagedBattleInput]). */
     val offPanels: Int = 0x234,
     val offPanelFn: Int = 0x57C,
+    /** The panel's Pokemon: the battle object of the one whose command the game is asking for (a double's second on its turn). */
+    val offPanelMon: Int = 0x584,
 )
 
 /** One of FLY's spots: the town's map header and the tile FLY lands on (its x / z, as GetSpawnIdByMapAndCoords finds it).
@@ -574,8 +577,29 @@ private fun gen4Crypt(raw: ByteArray, off: Int, len: Int, seed: Long): ByteArray
  * on the field), so whichever way the checksum adds up is taken, and likewise the party fields that make sense.
  * Gen 5 keeps the same struct with shorter party fields (Black: [maxSpecies] 649, [size] 220: read as 236, a full
  * party's sixth slot ran past the read and threw, and the companion showed nothing). */
+/**
+ * A party Pokémon's status as the game keeps it. Gen 4: Gen 3's bits (sleep's turns 1-7, or poison, burn, freeze,
+ * paralysis or toxic alone). Gen 5: a number (0 none, 1 paralysis, 2 sleep, 3 freeze, 4 burn, 5 poison, 6 toxic); read as
+ * Gen 4's bits, every one showed as sleep (a paralyzed Boundless Black 2 Pokémon "asleep").
+ */
+internal fun dsStatusValid(status: Long, gen5: Boolean): Boolean =
+    if (gen5) status in 0L..6L
+    else status in 0L..7L || status == 0x08L || status == 0x10L || status == 0x20L || status == 0x40L || status == 0x80L
+
+/** Gen 5's status number as the app's (Gen 3's) bits, for [statusLabel]. */
+internal fun gen5StatusBits(status: Long): Long = when (status) {
+    1L -> 0x40L   // paralysis
+    2L -> 0x01L   // sleep (its turns aren't kept here)
+    3L -> 0x20L   // freeze
+    4L -> 0x10L   // burn
+    5L -> 0x08L   // poison
+    6L -> 0x80L   // toxic
+    else -> 0L
+}
+
 fun decodeGen4PartyMon(
     raw: ByteArray, off: Int, maxSpecies: Int = 493, size: Int = GEN4_MON_SIZE, formSpecies: ((Int, Int) -> Int)? = null,
+    nicknameTransform: (String) -> String = { it },
 ): Mon? {
     if (off < 0 || off + size > raw.size) return null
     val personality = u32(raw, off)
@@ -608,8 +632,10 @@ fun decodeGen4PartyMon(
                 append(Gen5Text.char(ch))
             }
         }
-    // The party fields carry no checksum: a level or HP no Pokémon has is a read gone wrong.
-    fun sane(p: ByteArray) = u8(p, 4) in 1..100 && u16(p, 8) in 1..999 && u16(p, 6) <= u16(p, 8)
+    // The party fields carry no checksum: a level, HP or status no Pokémon has is a read gone wrong (a Platinum party
+    // showed a status nobody had now and then, outside battle).
+    val gen5 = size != GEN4_MON_SIZE
+    fun sane(p: ByteArray) = u8(p, 4) in 1..100 && u16(p, 8) in 1..999 && u16(p, 6) <= u16(p, 8) && dsStatusValid(u32(p, 0), gen5)
     val plainParty = raw.copyOfRange(off + GEN4_BOX_SIZE, off + size)
     val party = (if (decrypted and 1 != 0) plainParty.takeIf(::sane)
         else gen4Crypt(raw, off + GEN4_BOX_SIZE, size - GEN4_BOX_SIZE, personality).takeIf(::sane)
@@ -619,7 +645,7 @@ fun decodeGen4PartyMon(
         level = u8(party, 4),
         hp = u16(party, 6),
         maxHp = u16(party, 8),
-        status = u32(party, 0),
+        status = if (gen5) gen5StatusBits(u32(party, 0)) else u32(party, 0),
         moves = IntArray(4) { u16(blocks, b + it * 2) },
         pp = IntArray(4) { u8(blocks, b + 8 + it) },
         genderSymbol = when {
@@ -633,7 +659,7 @@ fun decodeGen4PartyMon(
         // Shiny: the trainer ID and secret ID (block A +0x0C) XORed with the personality's halves under 8 (Gen 4 and 5).
         shiny = (ivWord ushr 30) and 1L == 0L && gen45Shiny(personality, u32(blocks, a + 0x0C)),
         heldItem = u16(blocks, a + 2),
-        nickname = nickname.takeIf { it.isNotBlank() },
+        nickname = nicknameTransform(nickname).takeIf { it.isNotBlank() },
         stats = MonStats(
             // Gen 3's IV word and order: HP, ATTACK, DEFENSE, SPEED, SP. ATK, SP. DEF, five bits each.
             ivs = List(6) { ((ivWord shr (5 * it)) and 0x1F).toInt() },
@@ -703,8 +729,10 @@ private fun inMain(p: Long) = p in MAIN_RAM until MAIN_RAM_END
 private const val GEN4_BATTLE_TRAINER = 1L
 private const val GEN4_BATTLE_DOUBLES = 2L
 
-/** One BattleMon (battle/battle_mon.h, plaintext): what the battle screens show, with its stats and stages. */
-private fun decodeGen4BattleMon(b: ByteArray, o: Int, maxSpecies: Int = 493): BattleMon {
+/** One BattleMon (battle/battle_mon.h, plaintext): what the battle screens show, with its stats and stages. [maxSpecies]
+ * the game's ([Gen4Config.maxSpecies]): Heartfelt Gold's Pokemon past ARCEUS were dropped at 493, and with them their moves
+ * on the battle buttons (Discord, 2026-12-04). */
+private fun decodeGen4BattleMon(b: ByteArray, o: Int, maxSpecies: Int): BattleMon {
     val species = u16(b, o)
     if (species !in 1..maxSpecies) return EMPTY_BATTLE_MON
     return BattleMon(
@@ -732,8 +760,10 @@ fun gen45Shiny(personality: Long, otId: Long): Boolean =
 
 /** The battle running now ([Gen4Battle]): its battlers (and their personalities), the foe's party, whether it's a
  * trainer's / a double. */
-private class Gen4BattleRead(
+internal class Gen4BattleRead(
     val mons: List<BattleMon>, val personalities: List<Long>, val foes: List<Mon>, val trainer: Boolean, val doubles: Boolean,
+    /** The player's battler the game is asking about, where the engine says ([BATTLE_POS_PLAYER_LEFT] / [BATTLE_POS_PLAYER_RIGHT]). */
+    val asking: Int? = null,
 )
 
 /**
@@ -743,16 +773,26 @@ private class Gen4BattleRead(
  * (headless on HeartGold: 1, 4, 8, 10) - and the touch screen's panel has to be drawn for a pick to land. Anything
  * else in a battle is BUSY; no battle is NONE.
  */
-fun readGen4BattleInput(r: MemoryReader, b: Gen4Battle): Int {
-    if (b.offBattleInput == 0) return BATTLE_INPUT_NONE
-    val bs = gen4BattleSystem(r, b) ?: return BATTLE_INPUT_NONE
+fun readGen4BattleInput(r: MemoryReader, b: Gen4Battle): Int = readGen4BattleInputAt(r, b).second
+
+/**
+ * [readGen4BattleInput] with the player's battler the game is asking ([BATTLE_POS_PLAYER_LEFT], or
+ * [BATTLE_POS_PLAYER_RIGHT] in a double battle once the first has picked: BattleContext.curCommandState holds a byte a
+ * battler, and the second stays at INIT until the first is END). BATTLE BUTTONS' strip showed the first Pokemon's
+ * moves and name again for the second (a player's report, 1.7.0 beta 1).
+ */
+fun readGen4BattleInputAt(r: MemoryReader, b: Gen4Battle): Pair<Int, Int> {
+    if (b.offBattleInput == 0) return BATTLE_POS_PLAYER_LEFT to BATTLE_INPUT_NONE
+    val bs = gen4BattleSystem(r, b) ?: return BATTLE_POS_PLAYER_LEFT to BATTLE_INPUT_NONE
     val ctx = u32(r.readCoreMemory(bs + b.offBattleCtx, 4), 0)
-    if (!inMain(ctx)) return BATTLE_INPUT_NONE
+    if (!inMain(ctx)) return BATTLE_POS_PLAYER_LEFT to BATTLE_INPUT_NONE
     val head = r.readCoreMemory(ctx, b.offCommand + 4)
-    if (u32(head, b.offCommand) != GEN4_COMMAND_SELECTING) return BATTLE_INPUT_BUSY
+    if (u32(head, b.offCommand) != GEN4_COMMAND_SELECTING) return BATTLE_POS_PLAYER_LEFT to BATTLE_INPUT_BUSY
     val input = u32(r.readCoreMemory(bs + b.offBattleInput, 4), 0)
     val shown = inMain(input) && inMain(u32(r.readCoreMemory(input + b.offPanelShown, 4), 0))
-    return when (u8(head, 0)) {
+    val battler = if (u8(head, BATTLE_POS_PLAYER_LEFT) !in 1..10 && u8(head, BATTLE_POS_PLAYER_RIGHT) in 1..10) BATTLE_POS_PLAYER_RIGHT
+        else BATTLE_POS_PLAYER_LEFT
+    return battler to when (u8(head, battler)) {
         1, 2 -> if (shown) BATTLE_INPUT_ACTION_SELECT else BATTLE_INPUT_BUSY
         3, 4 -> if (shown) BATTLE_INPUT_MOVE_SELECT else BATTLE_INPUT_BUSY
         7, 8 -> BATTLE_INPUT_BAG_OPEN
@@ -824,35 +864,43 @@ private fun gen4BattleSystem(r: MemoryReader, b: Gen4Battle): Long? {
     val child = u32(r.readCoreMemory(pm + b.offChild, 4), 0)
     if (!inMain(child)) return null
     if (u32(r.readCoreMemory(child, 4), 0) != u32(r.readCoreMemory(b.battleTemplate, 4), 0)) return null
+    if (gen4BattleEvolving(r, child)) return null
     return u32(r.readCoreMemory(child + b.offAppData, 4), 0).takeIf { inMain(it) }
 }
 
+/** The battle's app on to evolution (its OverlayManager state, +0x14, 13 or 14: Platinum's CHECK / WAIT_FOR_EVOLUTION,
+ * HeartGold's EVOLUTION_INIT / MAIN): its BattleSystem is freed by then, so there's no battle to read (pk_nds_field.cpp's
+ * battleEvolving, the same rule). */
+private fun gen4BattleEvolving(r: MemoryReader, child: Long): Boolean =
+    u32(r.readCoreMemory(child + 0x14, 4), 0).let { it == 13L || it == 14L }
+
 /** Null when there's no battle (the field, a menu, the moments before its BattleSystem exists). */
-private fun readGen4Battle(r: MemoryReader, b: Gen4Battle, cfg: Gen4Config): Gen4BattleRead? {
+private fun readGen4Battle(r: MemoryReader, b: Gen4Battle, maxSpecies: Int): Gen4BattleRead? {
     val bs = gen4BattleSystem(r, b) ?: return null
     val head = r.readCoreMemory(bs + b.offBattleType, b.offParties + 16 - b.offBattleType)
     val type = u32(head, 0)
     val ctx = u32(head, b.offBattleCtx - b.offBattleType)
     if (!inMain(ctx)) return null
     val raw = r.readCoreMemory(ctx + b.offBattleMons, 4 * b.battleMonSize)
-    val mons = List(4) { decodeGen4BattleMon(raw, it * b.battleMonSize, cfg.maxSpecies) }
+    val mons = List(4) { decodeGen4BattleMon(raw, it * b.battleMonSize, maxSpecies) }
     val personalities = List(4) { u32(raw, it * b.battleMonSize + 0x68) }
     // parties[1]: the foe's side (a wild Pokémon's too), the same Party struct as the save's
     val foeParty = u32(head, b.offParties + 4 - b.offBattleType)
     val foes = if (inMain(foeParty)) {
         val count = u32(r.readCoreMemory(foeParty + 4, 4), 0).toInt().coerceIn(0, PARTY_SIZE)
         val foeRaw = r.readCoreMemory(foeParty + 8, PARTY_SIZE * GEN4_MON_SIZE)
-        (0 until count).mapNotNull { decodeGen4PartyMon(foeRaw, it * GEN4_MON_SIZE, cfg.maxSpecies, formSpecies = cfg.formSpecies) }
+        (0 until count).mapNotNull { decodeGen4PartyMon(foeRaw, it * GEN4_MON_SIZE, maxSpecies) }
     } else emptyList()
     return Gen4BattleRead(mons, personalities, foes, type and GEN4_BATTLE_TRAINER != 0L, type and GEN4_BATTLE_DOUBLES != 0L)
 }
 
 /** A [Gen4ManagedBattle]'s battle now, or null outside one. */
-private fun readManagedBattle(r: MemoryReader, b: Gen4ManagedBattle, cfg: Gen4Config): Gen4BattleRead? {
+internal fun readManagedBattle(r: MemoryReader, b: Gen4ManagedBattle, cfg: Gen4Config): Gen4BattleRead? {
     val fs = u32(r.readCoreMemory(b.fieldSystemPtr, 4), 0)
     if (!inMain(fs)) return null
     val child = u32(r.readCoreMemory(u32(r.readCoreMemory(fs, 4), 0) + 4, 4), 0)
     if (!inMain(child) || u32(r.readCoreMemory(child, 4), 0) != u32(r.readCoreMemory(b.battleTemplate, 4), 0)) return null
+    if (gen4BattleEvolving(r, child)) return null
     val mgr = u32(r.readCoreMemory(b.managerPtr, 4), 0)
     if (!inMain(mgr)) return null
     val head = r.readCoreMemory(mgr, b.offParties + 8)
@@ -887,10 +935,12 @@ private fun readManagedBattle(r: MemoryReader, b: Gen4ManagedBattle, cfg: Gen4Co
             statStages = intArrayOf(sg[0], sg[1], sg[4], sg[2], sg[3], sg[5], sg[6]),
         ) to (mon?.personality ?: 0L)
     }
-    val second = u8(active, 1).takeIf { it != 0xFF }
+    val doubles = type and GEN4_BATTLE_DOUBLES != 0L
+    val first = u8(active, 0)
+    val second = u8(active, 1).takeIf { it != 0xFF } ?: (if (doubles) (if (first == 0) 1 else 0) else null)
     val foes = u8(head, b.offFoeCount).coerceIn(0, PARTY_SIZE)
     val battlers = listOf(
-        obj(b.offPlayerObjs, u8(active, 0)),
+        obj(b.offPlayerObjs, first),
         obj(b.offFoeObjs, 0),
         second?.let { obj(b.offPlayerObjs, it) },
         if (second != null && foes > 1) obj(b.offFoeObjs, 1) else null,
@@ -901,9 +951,16 @@ private fun readManagedBattle(r: MemoryReader, b: Gen4ManagedBattle, cfg: Gen4Co
         val raw = r.readCoreMemory(foeParty + 8, PARTY_SIZE * GEN4_MON_SIZE)
         (0 until count).mapNotNull { decodeGen4PartyMon(raw, it * GEN4_MON_SIZE, cfg.maxSpecies, formSpecies = cfg.formSpecies) }
     } else emptyList()
+    // Whose command the panel is for: its Pokemon's battle object against the second's.
+    val panels = u32(r.readCoreMemory(mgr + b.offPanels, 4), 0)
+    val panelMon = if (second != null && inMain(panels)) u32(r.readCoreMemory(panels + b.offPanelMon, 4), 0) else 0L
+    val asking = if (inMain(panelMon) && panelMon == u32(head, b.offPlayerObjs + second!! * 4)) BATTLE_POS_PLAYER_RIGHT
+        else BATTLE_POS_PLAYER_LEFT
     return Gen4BattleRead(
         battlers.map { it?.first ?: EMPTY_BATTLE_MON }, battlers.map { it?.second ?: 0L }, foeMons,
-        type and GEN4_BATTLE_TRAINER != 0L, second != null,
+        // A double by its battle type too: the second battler's slot can read empty (a player's Origin HeartGold report:
+        // the one-screen strip stayed up in a double, the first Pokemon's moves offered twice).
+        type and GEN4_BATTLE_TRAINER != 0L, second != null || doubles, asking,
     )
 }
 
@@ -982,6 +1039,8 @@ fun readGen4Bag(r: MemoryReader, cfg: Gen4Config, body: Long): List<Item> {
 }
 
 fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
+    // The cart's move stats and effects for the battle's numbers (off the UI thread: the sample's decode).
+    DsMoveStats.load()
     val body = gen4Body(r, cfg)
     if (body < 0) return emptyTelemetry()
     val partyHead = r.readCoreMemory(body + cfg.partyOff, 8)
@@ -1003,7 +1062,7 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
     val trainer = r.readCoreMemory(body + cfg.trainerOff, 0x28)
     val trainerName = Gen4Text.name(trainer, 0, 8).trim().ifEmpty { null }
     val trainerId = u16(trainer, 0x10)
-    val badgesMask = u8(trainer, 0x1A) or ((if (cfg.kantoBadgesOff >= 0) u8(trainer, cfg.kantoBadgesOff) else 0) shl 8)
+    val badgesMask = u8(trainer, 0x1A) or (if (cfg.pokegear != null) u8(trainer, 0x1F) shl 8 else 0)
     val playHours = u16(trainer, 0x22)
     val playMins = u8(trainer, 0x24)
     val playMinutes = if (playHours in 0..999 && playMins in 0..59) playHours * 60 + playMins else 0
@@ -1012,7 +1071,7 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
     // The live map and position where the field has them (the save's Location only moves on a warp or a save).
     // (FieldSystem.location is the save's own Location, so its map id is live too; its x / z move only on a warp.)
     val mapHeader = map?.live?.first ?: u32(location, 0).toInt()
-    val battle = cfg.battle?.let { readGen4Battle(r, it, cfg) } ?: cfg.managedBattle?.let { readManagedBattle(r, it, cfg) }
+    val battle = cfg.battle?.let { readGen4Battle(r, it, cfg.maxSpecies) } ?: cfg.managedBattle?.let { readManagedBattle(r, it, cfg) }
     // HeartGold / SoulSilver: the Pokégear map - the player's cell (their block two rows down), its place, the flypoint
     // flags and the Pokégear's skin / unlock level ([PokegearMap]).
     val pgCell = if (cfg.pokegear != null) gen4PokegearBlock({ a, n -> r.readCoreMemory(a, n) }, cfg)?.let { (x, y) -> x to y + 2 } else null
@@ -1030,15 +1089,17 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
         (((w ushr 18) and 0x7F).toInt() shl 2) or ((w ushr 27) and 3).toInt()
     } else null
     // The foe that's out, by its personality among the foe's party (no slot index to read).
+    val gen4Input = if (battle != null) cfg.battle?.let { readGen4BattleInputAt(r, it) } else null
     val foePid = battle?.personalities?.getOrNull(BATTLE_POS_OPPONENT_LEFT)
     val enemyActive = battle?.foes?.indexOfFirst { it.personality == foePid } ?: -1
     return Telemetry(
-        frameCounter = 0,
+        frameCounter = dsPlayFrames(trainer, GEN4_PLAY_TIME),
         inBattle = battle != null,
         // The battle type's trainer bit (BOSS RETRY, SHINY ALERT's count, NUZLOCKE).
         isTrainerBattle = battle?.trainer,
         isDoubleBattle = battle?.doubles == true,
-        battleInputState = if (battle != null) cfg.battle?.let { readGen4BattleInput(r, it) }
+        battleActiveBattler = gen4Input?.first ?: battle?.asking ?: BATTLE_POS_PLAYER_LEFT,
+        battleInputState = if (battle != null) gen4Input?.second
             ?: cfg.managedBattle?.let { readManagedBattleInput(r, it) } ?: BATTLE_INPUT_NONE else BATTLE_INPUT_NONE,
         mapGroup = 0,
         mapNum = mapHeader,
@@ -1056,10 +1117,6 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
         itemCount = items.size,
         items = items,
         money = u32(trainer, 0x14).takeIf { it <= 999_999 },
-        trainerName = trainerName,
-        trainerId = trainerId,
-        badgesMask = badgesMask,
-        playMinutes = playMinutes,
         playerGender = u8(trainer, 0x18).takeIf { it <= 1 } ?: -1,
         mapSecName = cfg.placeName(mapHeader),
         repelSteps = cfg.repelStepsOff?.let { u8(r.readCoreMemory(body + it, 1), 0) },
@@ -1071,7 +1128,28 @@ fun readGen4Telemetry(r: MemoryReader, cfg: Gen4Config): Telemetry {
         pokegearState = pokegearState,
         pokedex = readGen4PokedexState(r, cfg, body),
         progress = readGen4Progress(r, cfg, body),
+        pcBoxes = DsBoxes.gen4Boxes(r, body),
+        trainerGlance = gen4TrainerGlance(trainer, cfg.pokegear != null),
+        trainerName = trainerName,
+        trainerId = trainerId,
+        badgesMask = badgesMask,
+        playMinutes = playMinutes,
     )
+}
+
+/**
+ * HOME's TRAINER card from a Gen 4 PlayerProfile and the play time after it ([trainer]: 0x28 bytes from
+ * [Gen4Config.trainerOff]): the name (eight characters of the game's own), the OT ID at +0x10, the badges' byte at +0x1A ([twoRegions]: HeartGold / SoulSilver's
+ * Kanto badges at +0x1F, as the second eight), the hours (u16) and minutes at +0x22 / +0x24. Read back from a player's
+ * HeartGold in memory (2026-12-04: 16 badges, 20:36). Null for a block that isn't a save's (hours past the games' 999).
+ */
+internal fun gen4TrainerGlance(trainer: ByteArray, twoRegions: Boolean): TrainerGlance? {
+    if (trainer.size < 0x26) return null
+    val hours = u16(trainer, 0x22)
+    val minutes = u8(trainer, 0x24)
+    if (hours > 999 || minutes > 59) return null
+    val badges = u8(trainer, 0x1A) or if (twoRegions) u8(trainer, 0x1F) shl 8 else 0
+    return TrainerGlance(Gen4Text.name(trainer, 0, 8), u16(trainer, 0x10), hours, minutes, badges)
 }
 
 /** REPEL's kinds on a Gen 4 game, weakest first: item id and steps (Platinum's REPEL / SUPER REPEL / MAX REPEL). */
@@ -1128,6 +1206,24 @@ fun useGen4Repel(cfg: Gen4Config, calls: GameCalls, itemId: Int, steps: Int, fie
     if (!calls.write(pocket, out)) return ItemUseOutcome(ItemUseResult.FAILED)
     if (!calls.write(body + repelStepsOff, byteArrayOf((if (topUp) minOf(255, stepsLeft + steps) else steps).toByte()))) return ItemUseOutcome(ItemUseResult.FAILED)
     return ItemUseOutcome(ItemUseResult.USED, steps = steps)
+}
+
+/** TrainerInfo's play time ([dsPlayFrames]): hours (u16), minutes, seconds (HeartGold's save: 20:30:48 there). */
+private const val GEN4_PLAY_TIME = 0x22
+
+/**
+ * The save's play time at [at] in [trainer] (u16 hours, then minutes and seconds, live in RAM: the trainer card's), as
+ * frames: the DS games' [Telemetry.frameCounter]. It goes back to the saved time when the game resets itself (A + B +
+ * START + SELECT: the save read again), which is how SHINY HUNT's RESETS sees a DS game's own reset ([HuntCounter.resetBetween]);
+ * until 1.7.1 the DS games had none, and a starter hunt there never counted a reset. 0 = not read.
+ */
+internal fun dsPlayFrames(trainer: ByteArray, at: Int): Long {
+    if (trainer.size < at + 4) return 0
+    val hours = u16(trainer, at)
+    val minutes = u8(trainer, at + 2)
+    val seconds = u8(trainer, at + 3)
+    if (hours > 999 || minutes > 59 || seconds > 59) return 0
+    return ((hours * 3600L) + minutes * 60L + seconds) * 60L
 }
 
 private fun emptyTelemetry() = Telemetry(
