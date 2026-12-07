@@ -759,6 +759,46 @@ class Prefs(
         get() = p.getInt("ds_resolution", 1).coerceIn(1, DS_RESOLUTION_MAX)
         set(v) = p.edit().putInt("ds_resolution", v.coerceIn(1, DS_RESOLUTION_MAX)).apply()
 
+    /** One-click Low-End Mode preset for budget Android handhelds (e.g. RG34XXSP / Mali-G31 / 2 GB RAM). */
+    var lowEndMode: Boolean
+        get() = p.getBoolean("low_end_mode", false)
+        set(v) = p.edit().putBoolean("low_end_mode", v).apply()
+
+    /** DS FRAME SKIP: 0 = AUTO (adaptive DsFrameSkip), 1 = OFF (draw every frame), 2 = 1 (draw every 2nd), 3 = 2 (every 3rd). */
+    var dsFrameSkip: Int
+        get() = p.getInt("ds_frame_skip", 0).coerceIn(0, 3)
+        set(v) = p.edit().putInt("ds_frame_skip", v.coerceIn(0, 3)).apply()
+
+    /** COMPANION POLL RATE: 0 = NORMAL (1s / 0.25s battle), 1 = LOW (2.5s / 1s battle), 2 = MINIMAL (5s / 2s battle). */
+    var companionPollMode: Int
+        get() = p.getInt("companion_poll_mode", 0).coerceIn(0, 2)
+        set(v) = p.edit().putInt("companion_poll_mode", v.coerceIn(0, 2)).apply()
+
+    /** RELAXED AUDIO BUFFER: doubles AudioTrack buffer size to prevent crackles/underruns on slower CPUs. */
+    var relaxedAudioBuffer: Boolean
+        get() = p.getBoolean("relaxed_audio_buffer", false)
+        set(v) = p.edit().putBoolean("relaxed_audio_buffer", v).apply()
+
+    /** Applies the 1-click Low-End Mode preset while leaving every individual toggle editable afterward. */
+    fun applyLowEndMode(on: Boolean) {
+        lowEndMode = on
+        if (on) {
+            dsCore = com.pokedaisy.app.companion.DsCore.DSPERATE
+            dsResolution = 1
+            dsCpuBoost = false
+            dsFrameSkip = 2
+            companionPollMode = 1
+            ffMusicMode = FfMusicMode.SPED_UP
+            relaxedAudioBuffer = true
+        } else {
+            dsCore = com.pokedaisy.app.companion.DsCore.AUTO
+            dsFrameSkip = 0
+            companionPollMode = 0
+            ffMusicMode = FfMusicMode.STEADY
+            relaxedAudioBuffer = false
+        }
+    }
+
     /** GAME SCREEN > 3DS RESOLUTION: a 3DS game drawn at this many times the console's own 400 x 240 (Azahar's
      * resolution factor; 3x was the app's fixed scale before the row). Unpicked: 1x on a weak device, else 3x
      * ([com.pokedaisy.app.companion.n3dsResolutionDefault]). */

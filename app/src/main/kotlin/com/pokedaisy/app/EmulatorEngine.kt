@@ -188,6 +188,15 @@ class EmulatorEngine(
     @Volatile var ndsScale = 1
     private var ndsScaleSet = -1
 
+    /** DS FRAME SKIP ([Prefs.dsFrameSkip]): 0 = AUTO, 1 = OFF, 2 = 1 (every 2nd), 3 = 2 (every 3rd). */
+    @Volatile var dsFrameSkipMode = 0
+
+    /** COMPANION POLL RATE ([Prefs.companionPollMode]): 0 = NORMAL, 1 = LOW, 2 = MINIMAL. */
+    @Volatile var companionPollMode = 0
+
+    /** RELAXED AUDIO BUFFER ([Prefs.relaxedAudioBuffer]): doubles AudioTrack buffer size on slower CPUs. */
+    @Volatile var relaxedAudioBuffer = false
+
     /** Desired option state for the loaded game. */
     val gameOptions get() = playback.options
     @Volatile var onShinyChanged: () -> Unit = {}
@@ -1525,10 +1534,16 @@ class EmulatorEngine(
                     drawAsked = n % DsTransitionHold.DRAW_EVERY == 0
                     MgbaCore.pkNdsSetDraw(drawAsked, (n + 1) % DsTransitionHold.DRAW_EVERY == 0)
                 } else if (!ff && effectiveSpeed() == 1f) {
-                    // 1x on a device that can't finish its frames in time: some skip their drawing (DsFrameSkip).
-                    val (draw, drawNext) = dsSkip.plan()
+                    // 1x: user-configured DS FRAME SKIP (0 = AUTO adaptive, 1 = OFF, 2 = skip 1, 3 = skip 2).
+                    val mode = dsFrameSkipMode
+                    val (draw, drawNext) = when (mode) {
+                        1 -> { dsSkip.reset(); true to true }
+                        2 -> { dsSkip.reset(); (framesRun % 2L == 0L) to ((framesRun + 1L) % 2L == 0L) }
+                        3 -> { dsSkip.reset(); (framesRun % 3L == 0L) to ((framesRun + 1L) % 3L == 0L) }
+                        else -> dsSkip.plan()
+                    }
                     dsSkipDrawn = draw
-                    dsSkipTimed = true
+                    dsSkipTimed = (mode == 0)
                     drawAsked = draw
                     MgbaCore.pkNdsSetDraw(draw, drawNext)
                 } else {
@@ -1606,7 +1621,12 @@ class EmulatorEngine(
             val nowMs = System.currentTimeMillis()
             // The companion's full sample: once a second, four times in a battle (HP and PP follow the
             // game within ~1/4 s; a battle state change gets one at once anyway, see battle.poll).
-            val sampleEvery = if (battleInput.gameState != com.pokedaisy.app.companion.data.BATTLE_INPUT_NONE) 250L else 1000L
+            val inBattleInput = battleInput.gameState != com.pokedaisy.app.companion.data.BATTLE_INPUT_NONE
+            val sampleEvery = when (companionPollMode) {
+                1 -> if (inBattleInput) 1000L else 2500L
+                2 -> if (inBattleInput) 2000L else 5000L
+                else -> if (inBattleInput) 250L else 1000L
+            }
             if (nowMs - lastSample >= sampleEvery) {
                 lastSample = nowMs
                 val sampleStart = System.nanoTime()
@@ -2410,8 +2430,8 @@ class EmulatorEngine(
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build(),
             )
-            // Room for the vsync pacing's rate control to keep it half full: at least ~85 ms.
-            .setBufferSizeInBytes(maxOf(minBuf * 2, 4096 * 4))
+            // Room for the vsync pacing's rate control to keep it half full: at least ~85 ms (2x when RELAXED).
+            .setBufferSizeInBytes(if (relaxedAudioBuffer) maxOf(minBuf * 4, 8192 * 4) else maxOf(minBuf * 2, 4096 * 4))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .let(AudioEffectsTrack::mode)
             .build()

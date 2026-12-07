@@ -3082,6 +3082,9 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         e.surfSpeed = p.surfSpeed
         e.ndsScale = p.dsResolution
         e.ndsCpuBoost = p.dsCpuBoost
+        e.dsFrameSkipMode = p.dsFrameSkip
+        e.companionPollMode = p.companionPollMode
+        e.relaxedAudioBuffer = p.relaxedAudioBuffer
         applyGameOptions(e.gameOptions, e)
     }
 

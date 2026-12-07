@@ -1056,6 +1056,47 @@ class SettingsActivity : ComponentActivity() {
                 prefs.dsCpuBoost = !prefs.dsCpuBoost
                 revision++
             }.takeIf { com.pokedaisy.app.companion.data.TelemetrySampler.NDS_SUPPORT },
+            // One-click Low-End Mode preset for budget Android handhelds (e.g. RG34XXSP / Mali-G31 / 2 GB RAM).
+            SettingRow(
+                "LOW-END MODE", onOff(prefs.lowEndMode),
+                subtitle = "1-click preset: DSperate, 1x res, skip 1, low poll, relaxed audio",
+            ) {
+                prefs.applyLowEndMode(!prefs.lowEndMode)
+                revision++
+            }.takeIf { com.pokedaisy.app.companion.data.TelemetrySampler.NDS_SUPPORT },
+            // Individual Low-End / Performance toggles (can be customized independently of the preset).
+            SettingRow(
+                "DS FRAME SKIP",
+                when (prefs.dsFrameSkip) { 1 -> "OFF"; 2 -> "1"; 3 -> "2"; else -> "AUTO" },
+                subtitle = "Skip drawing alternate DS frames on slower chips",
+            ) {
+                val opts = listOf("AUTO", "OFF", "1", "2")
+                val cur = opts.getOrElse(prefs.dsFrameSkip) { "AUTO" }
+                selector = Selector("DS FRAME SKIP", opts, cur) { picked ->
+                    prefs.dsFrameSkip = opts.indexOf(picked).coerceIn(0, 3)
+                    revision++
+                }
+            }.takeIf { com.pokedaisy.app.companion.data.TelemetrySampler.NDS_SUPPORT },
+            SettingRow(
+                "COMPANION POLL",
+                when (prefs.companionPollMode) { 1 -> "LOW"; 2 -> "MINIMAL"; else -> "NORMAL" },
+                subtitle = "How often the live companion reads game RAM",
+            ) {
+                val opts = listOf("NORMAL", "LOW", "MINIMAL")
+                val cur = opts.getOrElse(prefs.companionPollMode) { "NORMAL" }
+                selector = Selector("COMPANION POLL", opts, cur) { picked ->
+                    prefs.companionPollMode = opts.indexOf(picked).coerceIn(0, 2)
+                    revision++
+                }
+            },
+            SettingRow(
+                "AUDIO BUFFER",
+                if (prefs.relaxedAudioBuffer) "RELAXED" else "NORMAL",
+                subtitle = "Larger audio buffer prevents crackles on slower CPUs",
+            ) {
+                prefs.relaxedAudioBuffer = !prefs.relaxedAudioBuffer
+                revision++
+            },
             // A DS game on two screens: its touch screen at its 4:3 with the COMPANION bar, or stretched over the second display.
             SettingRow(
                 tk("DS TOUCH SCREEN"), if (prefs.dsTouchFill) tk("STRETCH") else tk("ORIGINAL"), subtitle = "The touch screen on your second screen",
