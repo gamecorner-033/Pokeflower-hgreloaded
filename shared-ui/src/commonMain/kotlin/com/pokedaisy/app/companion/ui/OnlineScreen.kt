@@ -48,6 +48,8 @@ import com.pokedaisy.app.companion.HubPlayer
 import com.pokedaisy.app.companion.HubPlayerProfile
 import com.pokedaisy.app.companion.HubTradeRoom
 import com.pokedaisy.app.companion.ItemUse
+import com.pokedaisy.app.companion.OnlineBattleBridge
+import com.pokedaisy.app.companion.OnlineBattlePhase
 import com.pokedaisy.app.companion.OnlineHubClient
 import com.pokedaisy.app.companion.data.Gen4PcSlot
 import com.pokedaisy.app.companion.data.SnapshotView
@@ -173,6 +175,8 @@ fun OnlineScreen(
     var pcPickPurpose by remember { mutableStateOf<PcPickPurpose?>(null) }
     var pcSlots by remember { mutableStateOf<List<Gen4PcSlot>>(emptyList()) }
     var pcLoading by remember { mutableStateOf(false) }
+    var battleFormat by remember { mutableStateOf("SINGLES") }
+    var battleLevelRule by remember { mutableStateOf("LV50") }
     var chatInput by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     var offlineError by remember { mutableStateOf<String?>(null) }
@@ -508,6 +512,12 @@ fun OnlineScreen(
                 trainerName = trainerName,
                 myStatus = myStatus,
                 lobby = lobby,
+                battleState = OnlineBattleBridge.state,
+                canNativeBattle = itemUse?.canOnlineBattle() == true,
+                battleFormat = battleFormat,
+                battleLevelRule = battleLevelRule,
+                onCycleFormat = { battleFormat = if (battleFormat == "SINGLES") "DOUBLES" else "SINGLES" },
+                onCycleLevelRule = { battleLevelRule = if (battleLevelRule == "LV50") "OPEN" else "LV50" },
                 chatInput = chatInput,
                 onChatInputChange = { chatInput = it },
                 onStatusCycle = {
@@ -536,9 +546,11 @@ fun OnlineScreen(
                 onChallenge = { target ->
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) {
-                            runCatching { OnlineHubClient.battleChallenge(playerId, target.playerId) }.getOrDefault(false)
+                            runCatching {
+                                OnlineHubClient.battleChallenge(playerId, target.playerId, battleFormat, battleLevelRule)
+                            }.getOrDefault(false)
                         }
-                        showNotice(if (ok) "Challenged ${target.trainerName} to a Wi-Fi Club battle!" else "Challenge failed")
+                        showNotice(if (ok) "Challenged ${target.trainerName} ($battleFormat · $battleLevelRule)!" else "Challenge failed")
                         refreshAll()
                     }
                 },
@@ -548,11 +560,32 @@ fun OnlineScreen(
                             runCatching { OnlineHubClient.battleRespond(ch.id, playerId, accept) }.getOrDefault(false)
                         }
                         if (ok && accept) {
-                            showNotice("Match accepted! Head to Pokémon Center Basement -> Wi-Fi Club with ${ch.fromName}!")
+                            showNotice("Match accepted! Tap START BATTLE (or use Basement Wi-Fi Club for real DS).")
                         }
                         refreshAll()
                     }
                 },
+                onStartBattle = { ch ->
+                    val use = itemUse
+                    if (use == null || !use.canOnlineBattle()) {
+                        showNotice("Direct Wi-Fi battles require HeartGold Reloaded running in PokeFlower. Use Basement Wi-Fi Club on hardware.")
+                    } else if (snapshot.inBattle) {
+                        showNotice("Finish your current battle first!")
+                    } else {
+                        val oppId = if (ch.fromId == playerId) ch.toId else ch.fromId
+                        val oppGender = lobby?.players?.firstOrNull { it.playerId == oppId }?.gender ?: 0
+                        scope.launch {
+                            OnlineBattleBridge.startMatch(ch, playerId, trainerName, oppGender, use)
+                        }
+                    }
+                },
+                onForfeitBattle = {
+                    scope.launch {
+                        OnlineBattleBridge.forfeit(itemUse)
+                        refreshAll()
+                    }
+                },
+                onDismissBattle = { OnlineBattleBridge.dismiss() },
                 onReportWin = { ch ->
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) {
@@ -709,6 +742,12 @@ private fun LobbyPane(
     trainerName: String,
     myStatus: String,
     lobby: HubLobbyState?,
+    battleState: com.pokedaisy.app.companion.OnlineBattleUiState,
+    canNativeBattle: Boolean,
+    battleFormat: String,
+    battleLevelRule: String,
+    onCycleFormat: () -> Unit,
+    onCycleLevelRule: () -> Unit,
     chatInput: String,
     onChatInputChange: (String) -> Unit,
     onStatusCycle: () -> Unit,
@@ -716,6 +755,9 @@ private fun LobbyPane(
     onOpenProfile: (String) -> Unit,
     onChallenge: (HubPlayer) -> Unit,
     onRespondChallenge: (HubBattleChallenge, Boolean) -> Unit,
+    onStartBattle: (HubBattleChallenge) -> Unit,
+    onForfeitBattle: () -> Unit,
+    onDismissBattle: () -> Unit,
     onReportWin: (HubBattleChallenge) -> Unit,
     m: GbaTextMetrics,
     small: GbaTextMetrics,
@@ -724,22 +766,65 @@ private fun LobbyPane(
     val u = m.u
     OptionListWindow(m, modifier) {
         Column(Modifier.fillMaxSize().padding(u * 4)) {
-            // Status strip
+            // Status + Battle Rule strip
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(u * 2),
             ) {
-                GbaText("$trainerName · $myStatus", OptionColors.value, OptionColors.valueShadow, small)
-                OptionButton("STATUS: $myStatus", small, onClick = onStatusCycle)
+                GbaText("$trainerName · $myStatus", OptionColors.value, OptionColors.valueShadow, small, Modifier.weight(1f), maxLines = 1)
+                OptionButton(battleFormat, small, onClick = onCycleFormat)
+                OptionButton(battleLevelRule, small, onClick = onCycleLevelRule)
+                OptionButton("ST: $myStatus", small, onClick = onStatusCycle)
             }
             Spacer(Modifier.height(u * 3))
 
-            // Pending / Accepted Battle Challenges (Option A)
+            // Active PokeFlower Battle Room Card
+            if (battleState.phase != OnlineBattlePhase.IDLE) {
+                val activeColor = when (battleState.phase) {
+                    OnlineBattlePhase.FINISHED -> Color(0xFF1F4B2C)
+                    OnlineBattlePhase.ERROR -> Color(0xFF4B2222)
+                    else -> OptionColors.rowSelected
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(u * 2))
+                        .background(activeColor)
+                        .padding(u * 3),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        GbaText(
+                            "BATTLE ROOM: vs ${battleState.opponentName.ifBlank { "Rival" }}",
+                            OptionColors.value,
+                            OptionColors.valueShadow,
+                            small,
+                        )
+                        GbaText(
+                            "${battleState.format} · ${battleState.levelRule} · ${battleState.statusText}",
+                            OptionColors.label,
+                            OptionColors.labelShadow,
+                            small,
+                            maxLines = 2,
+                        )
+                    }
+                    Spacer(Modifier.width(u * 2))
+                    if (battleState.phase == OnlineBattlePhase.FINISHED || battleState.phase == OnlineBattlePhase.ERROR) {
+                        OptionButton("DISMISS", small, emphasis = true, onClick = onDismissBattle)
+                    } else {
+                        OptionButton("FORFEIT", small, onClick = onForfeitBattle)
+                    }
+                }
+                Spacer(Modifier.height(u * 2))
+            }
+
+            // Pending / Accepted Battle Challenges
             val challenges = lobby?.challenges.orEmpty()
             if (challenges.isNotEmpty()) {
                 challenges.forEach { ch ->
                     val incoming = ch.toId == playerId
+                    val isRoomRunning = battleState.phase != OnlineBattlePhase.IDLE && battleState.challengeId == ch.id
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -757,14 +842,23 @@ private fun LobbyPane(
                                 "WAITING ON ${ch.toName}..."
                             }
                             GbaText(title, OptionColors.value, OptionColors.valueShadow, small)
-                            GbaText("${ch.format} · ${ch.levelRule} · Wi-Fi Club", OptionColors.muted, OptionColors.mutedShadow, small)
+                            GbaText(
+                                "${ch.format} · ${ch.levelRule} · Online or Basement Club",
+                                OptionColors.muted,
+                                OptionColors.mutedShadow,
+                                small,
+                            )
                         }
                         if (ch.status == "PENDING" && incoming) {
                             OptionButton("ACCEPT", small, emphasis = true, onClick = { onRespondChallenge(ch, true) })
                             Spacer(Modifier.width(u * 2))
                             OptionButton("NO", small, onClick = { onRespondChallenge(ch, false) })
-                        } else if (ch.status == "ACCEPTED") {
-                            OptionButton("I WON", small, emphasis = true, onClick = { onReportWin(ch) })
+                        } else if (ch.status == "ACCEPTED" && !isRoomRunning) {
+                            if (canNativeBattle) {
+                                OptionButton("START", small, emphasis = true, onClick = { onStartBattle(ch) })
+                                Spacer(Modifier.width(u * 2))
+                            }
+                            OptionButton("WIN", small, emphasis = !canNativeBattle, onClick = { onReportWin(ch) })
                         }
                     }
                     Spacer(Modifier.height(u * 2))

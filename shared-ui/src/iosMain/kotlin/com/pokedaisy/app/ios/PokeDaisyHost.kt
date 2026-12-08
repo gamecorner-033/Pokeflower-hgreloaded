@@ -974,6 +974,10 @@ object PokeDaisyHost {
             override fun readOnlinePc(done: (List<com.pokedaisy.app.companion.data.Gen4PcSlot>) -> Unit) = dsFields.readOnlinePc(done)
             override fun takeOnlinePc(box: Int, slot: Int, personality: Long, done: (ByteArray?) -> Unit) = dsFields.takeOnlinePc(box, slot, personality, done)
             override fun placeOnlinePc(pk4: ByteArray, preferBox: Int, preferSlot: Int, done: (Pair<Int, Int>?) -> Unit) = dsFields.placeOnlinePc(pk4, preferBox, preferSlot, done)
+            override fun canOnlineBattle() = dsFields.canOnlineBattle()
+            override fun readOnlineParty(done: (List<ByteArray>) -> Unit) = dsFields.readOnlineParty(done)
+            override fun readOnlineRam(addr: Long, len: Int, done: (ByteArray?) -> Unit) = dsFields.readOnlineRam(addr, len, done)
+            override fun writeOnlineRam(addr: Long, bytes: ByteArray, done: (Boolean) -> Unit) = dsFields.writeOnlineRam(addr, bytes, done)
             override fun openPc(done: (com.pokedaisy.app.companion.data.ItemUseOutcome) -> Unit) =
                 if (dsFields.canPc()) dsFields.openPc(done) else sharedPc.open(done)
         }

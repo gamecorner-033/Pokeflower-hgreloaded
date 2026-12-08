@@ -1177,6 +1177,10 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         override fun readOnlinePc(done: (List<com.pokedaisy.app.companion.data.Gen4PcSlot>) -> Unit) = dsFieldActions.readOnlinePc(done)
         override fun takeOnlinePc(box: Int, slot: Int, personality: Long, done: (ByteArray?) -> Unit) = dsFieldActions.takeOnlinePc(box, slot, personality, done)
         override fun placeOnlinePc(pk4: ByteArray, preferBox: Int, preferSlot: Int, done: (Pair<Int, Int>?) -> Unit) = dsFieldActions.placeOnlinePc(pk4, preferBox, preferSlot, done)
+        override fun canOnlineBattle() = romIsNds && dsFieldActions.canOnlineBattle()
+        override fun readOnlineParty(done: (List<ByteArray>) -> Unit) = dsFieldActions.readOnlineParty(done)
+        override fun readOnlineRam(addr: Long, len: Int, done: (ByteArray?) -> Unit) = dsFieldActions.readOnlineRam(addr, len, done)
+        override fun writeOnlineRam(addr: Long, bytes: ByteArray, done: (Boolean) -> Unit) = dsFieldActions.writeOnlineRam(addr, bytes, done)
     }
 
     /** Posts DS [action] (MgbaCore.NDS_ACTION_*) on the emu thread, then waits a few frames for the game to run it:

@@ -1023,6 +1023,23 @@ fun readGen4LivePartySlot(read: (Long, Int) -> ByteArray, cfg: Gen4Config, slot:
     return decodeGen4PartyMon(raw, 0, cfg.maxSpecies, GEN4_MON_SIZE, cfg.formSpecies)
 }
 
+/** Reads the live 236-byte Gen 4 PartyPokemon structs straight from SaveData main RAM for online battle sync. */
+fun readGen4OnlinePartyPk4(cfg: Gen4Config, calls: GameCalls): List<ByteArray> {
+    val ptr = u32(calls.read(cfg.saveDataPtr, 4), 0)
+    if (ptr !in MAIN_RAM until MAIN_RAM_END - 0x20000) return emptyList()
+    val body = ptr + cfg.bodyOff
+    val partyHead = calls.read(body + cfg.partyOff, 8)
+    if (partyHead.size < 8) return emptyList()
+    val count = u32(partyHead, 4).toInt().coerceIn(0, PARTY_SIZE)
+    if (count == 0) return emptyList()
+    val out = ArrayList<ByteArray>(count)
+    for (i in 0 until count) {
+        val raw = calls.read(body + cfg.partyOff + 8 + i * GEN4_MON_SIZE, GEN4_MON_SIZE)
+        if (raw.size == GEN4_MON_SIZE) out.add(raw)
+    }
+    return out
+}
+
 fun readGen4Bag(r: MemoryReader, cfg: Gen4Config, body: Long): List<Item> {
     val raw = r.readCoreMemory(body + cfg.bagOff, cfg.pocketSizes.sum() * 4)
     val out = ArrayList<Item>()

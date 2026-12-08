@@ -104,6 +104,12 @@ interface ItemUse {
     fun takeOnlinePc(box: Int, slot: Int, personality: Long, done: (ByteArray?) -> Unit) = done(null)
     fun placeOnlinePc(pk4: ByteArray, preferBox: Int = -1, preferSlot: Int = -1, done: (Pair<Int, Int>?) -> Unit) = done(null)
 
+    /** Live Gen 4 Party + Main RAM mailbox access for PokeFlower-native Online Battles (all DS cores). */
+    fun canOnlineBattle(): Boolean = false
+    fun readOnlineParty(done: (List<ByteArray>) -> Unit) = done(emptyList())
+    fun readOnlineRam(addr: Long, len: Int, done: (ByteArray?) -> Unit) = done(null)
+    fun writeOnlineRam(addr: Long, bytes: ByteArray, done: (Boolean) -> Unit) = done(false)
+
     /** The PC's moves reach the current box only (the Game Boy games keep the others apart, written on a box change). */
     fun boxMovesCurrentOnly(): Boolean = false
 

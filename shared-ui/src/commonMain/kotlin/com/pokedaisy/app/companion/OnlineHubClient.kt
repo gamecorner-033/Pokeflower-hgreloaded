@@ -82,6 +82,7 @@ data class HubPlayer(
     val gymClearsRecorded: Int = 0,
     val friendCode: String = "",
     val rank: Int = 0,
+    val gender: Int = 0,
     val party: List<HubMonSummary> = emptyList(),
 )
 
@@ -195,6 +196,33 @@ data class HubHealth(
     val activeTradeRooms: Int,
 )
 
+data class HubBattleSession(
+    val challengeId: Int,
+    val status: String,
+    val isHost: Boolean,
+    val hostId: String,
+    val guestId: String,
+    val format: String,
+    val levelRule: String,
+    val baseSeed: Long,
+    val hostReady: Boolean,
+    val guestReady: Boolean,
+    val opponentName: String,
+    val oppPartyPk4: List<ByteArray>,
+    val winnerId: String?,
+    val turnReady: Boolean = false,
+    val turnSeed: Long = 0L,
+    val remoteActionHex: String = "",
+)
+
+data class HubBattleTurnResult(
+    val ok: Boolean,
+    val status: String,
+    val bothReady: Boolean,
+    val remoteActionHex: String,
+    val turnSeed: Long,
+)
+
 data class HubHeartbeatResult(
     val inboxCount: Int,
     val pendingBattles: Int,
@@ -283,6 +311,7 @@ object OnlineHubClient {
         gymClearsRecorded = o.int("gym_clears_recorded"),
         friendCode = o.str("friend_code"),
         rank = o.int("rank"),
+        gender = o.int("gender"),
         party = (o["party"] as? JsonArray)?.mapNotNull { runCatching { parseMon(it.jsonObject) }.getOrNull() }.orEmpty(),
     )
 
@@ -508,6 +537,102 @@ object OnlineHubClient {
         val res = postJson("/api/v1/battle/report", buildJsonObject {
             put("challenge_id", challengeId)
             put("winner_id", winnerId)
+        })
+        return res.bool("ok")
+    }
+
+    private fun parseBattleSession(o: JsonObject): HubBattleSession? {
+        if (!o.bool("ok")) return null
+        val oppParty = (o["opponent_party_pk4"] as? JsonArray)?.mapNotNull { el ->
+            decodePk4((el as? JsonPrimitive)?.content)
+        }.orEmpty()
+        val turnObj = o["turn"] as? JsonObject
+        return HubBattleSession(
+            challengeId = o.int("challenge_id"),
+            status = o.str("status"),
+            isHost = o.bool("is_host"),
+            hostId = o.str("host_id"),
+            guestId = o.str("guest_id"),
+            format = o.str("format", "SINGLES"),
+            levelRule = o.str("level_rule", "LV50"),
+            baseSeed = o.lng("base_seed") and 0xFFFFFFFFL,
+            hostReady = o.bool("host_ready"),
+            guestReady = o.bool("guest_ready"),
+            opponentName = o.str("opponent_name", "Rival"),
+            oppPartyPk4 = oppParty,
+            winnerId = o.str("winner_id").ifEmpty { null },
+            turnReady = turnObj?.bool("both_ready") ?: false,
+            turnSeed = (turnObj?.lng("turn_seed") ?: 0L) and 0xFFFFFFFFL,
+            remoteActionHex = turnObj?.str("remote_action").orEmpty(),
+        )
+    }
+
+    suspend fun battleSessionReady(
+        challengeId: Int,
+        playerId: String,
+        trainerName: String,
+        partyPk4: List<ByteArray>,
+    ): HubBattleSession? {
+        val res = postJson("/api/v1/battle/session/ready", buildJsonObject {
+            put("challenge_id", challengeId)
+            put("player_id", playerId)
+            put("trainer_name", trainerName)
+            put("party_pk4", buildJsonArray {
+                partyPk4.take(6).forEach { add(JsonPrimitive(encodePk4(it))) }
+            })
+        })
+        return parseBattleSession(res)
+    }
+
+    suspend fun battleSessionPoll(
+        challengeId: Int,
+        playerId: String,
+        turn: Int? = null,
+        subTurn: Int? = null,
+    ): HubBattleSession? {
+        val q = buildString {
+            append("?player_id=").append(playerId)
+            if (turn != null && subTurn != null) {
+                append("&turn=").append(turn).append("&sub_turn=").append(subTurn)
+            }
+        }
+        val res = getJson("/api/v1/battle/session/$challengeId$q")
+        return parseBattleSession(res)
+    }
+
+    suspend fun battleSessionAction(
+        challengeId: Int,
+        playerId: String,
+        turn: Int,
+        subTurn: Int,
+        actionHex: String,
+    ): HubBattleTurnResult {
+        val res = postJson("/api/v1/battle/session/$challengeId/action", buildJsonObject {
+            put("player_id", playerId)
+            put("turn", turn)
+            put("sub_turn", subTurn)
+            put("action_hex", actionHex)
+        })
+        return HubBattleTurnResult(
+            ok = res.bool("ok"),
+            status = res.str("status"),
+            bothReady = res.bool("both_ready"),
+            remoteActionHex = res.str("remote_action"),
+            turnSeed = res.lng("turn_seed") and 0xFFFFFFFFL,
+        )
+    }
+
+    suspend fun battleSessionFinish(challengeId: Int, playerId: String, winnerId: String): Boolean {
+        val res = postJson("/api/v1/battle/session/$challengeId/finish", buildJsonObject {
+            put("player_id", playerId)
+            put("winner_id", winnerId)
+        })
+        return res.bool("ok")
+    }
+
+    suspend fun battleSessionCancel(challengeId: Int, playerId: String): Boolean {
+        val res = postJson("/api/v1/battle/session/$challengeId/cancel", buildJsonObject {
+            put("player_id", playerId)
         })
         return res.bool("ok")
     }

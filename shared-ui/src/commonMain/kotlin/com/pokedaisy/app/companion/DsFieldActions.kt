@@ -149,6 +149,40 @@ open class DsFieldActions(
         }
     }
 
+    /** PokeFlower-native Online Battles: works on all DS cores (DSperate, BananaDS, melonDS). */
+    fun canOnlineBattle(): Boolean = session() != null && dsConfig()?.let { it.kantoBadgesOff >= 0 } == true
+
+    fun readOnlineParty(done: (List<ByteArray>) -> Unit) {
+        val cfg = dsConfig() ?: return deliver { done(emptyList()) }
+        val currentSession = session() ?: return deliver { done(emptyList()) }
+        val visit = generation.value
+        currentSession.requestField(snapshot().inBattle) { calls, _ ->
+            if (!isCurrent(visit)) return@requestField
+            val out = runCatching { com.pokedaisy.app.companion.data.readGen4OnlinePartyPk4(cfg, calls) }.getOrDefault(emptyList())
+            send(visit) { done(out) }
+        }
+    }
+
+    fun readOnlineRam(addr: Long, len: Int, done: (ByteArray?) -> Unit) {
+        val currentSession = session() ?: return deliver { done(null) }
+        val visit = generation.value
+        currentSession.requestField(snapshot().inBattle) { calls, _ ->
+            if (!isCurrent(visit)) return@requestField
+            val out = runCatching { calls.read(addr, len) }.getOrNull()
+            send(visit) { done(out) }
+        }
+    }
+
+    fun writeOnlineRam(addr: Long, bytes: ByteArray, done: (Boolean) -> Unit) {
+        val currentSession = session() ?: return deliver { done(false) }
+        val visit = generation.value
+        currentSession.requestField(snapshot().inBattle) { calls, _ ->
+            if (!isCurrent(visit)) return@requestField
+            val out = runCatching { calls.write(addr, bytes) }.getOrDefault(false)
+            send(visit) { done(out) }
+        }
+    }
+
     /** The first non-egg party Pokémon that knows FLY: its party slot and personality. */
     private fun dsFlyer(): Pair<Int, Long>? = snapshot().party.withIndex().firstOrNull { (_, m) ->
         !m.isEgg && m.moves.any { it.id == GEN4_MOVE_FLY }

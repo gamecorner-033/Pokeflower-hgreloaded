@@ -75,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pokedaisy.app.companion.OnlineBattleBridgeEffect
 import com.pokedaisy.app.companion.data.withBattleStats
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_ACTION_SELECT
 import com.pokedaisy.app.companion.data.BATTLE_INPUT_BUSY
@@ -220,6 +221,7 @@ fun CompanionScreen(
         var loaded by remember { mutableStateOf(ready) }
         LaunchedEffect(ready) { if (ready) loaded = true }
         OnlineHeartbeatEffect(snapshot)
+        OnlineBattleBridgeEffect(snapshot, itemUse)
         // The PARTY tab's open summary (MonDetailScreen), by party index so it
         // follows live data; null = the party slots.
         var detailIndex by remember { mutableStateOf(initialMonIndex) }
