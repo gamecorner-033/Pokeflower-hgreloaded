@@ -602,7 +602,7 @@ void pk_ndsb_run_frame(void)
     // promise when a group ends part-way (FF that can't keep its speed, 4x at DS RESOLUTION 4x; SMART's 1x; FF off):
     // such a frame isn't shown, its margins would be the backdrop (a flat blue in Black), and the next one is (as
     // pk_nds.cpp does with a frame whose 3D was skipped)
-    bool show = ds->draw && (!ds->wide || ds->promisedNext);
+    bool show = ds->draw && !nds->GPU.SkippingFrame && (!ds->wide || ds->promisedNext);
     if (show && ds->showHz > 0) {
         timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -612,6 +612,9 @@ void pk_ndsb_run_frame(void)
     }
     const bool drawNext = ds->drawNext || (ds->draw && !show);
     ds->promisedNext = drawNext;
+    // Skip both 2D and 3D software rendering on frames that won't be shown (DS FRAME SKIP / FF).
+    nds->GPU.SkipDraw = !show;
+    nds->GPU.SkipDrawNext = !drawNext;
     // Fast-forward's frames nobody sees: the sound mixed less often (melonds-expand.patch's SPU::MixShift)
     nds->SPU.MixShift = show ? 0 : (u32) ds->coarseMix;
     nds->SetKeyMask(~ds->keys & 0xFFF);

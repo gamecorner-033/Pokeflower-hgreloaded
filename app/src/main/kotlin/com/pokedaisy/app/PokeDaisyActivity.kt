@@ -2446,7 +2446,16 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
             visibility = View.GONE
             setOnClickListener { if (!n3dsBattleScreenUp) setN3dsFloating(false) }
         }
-        val root = GameScreenView(this, view, statusBar).apply {
+        val safeCanvas = if (Prefs(this).safeDisplay) {
+            SafeCanvasGameView(this).also { sc ->
+                sc.holdFrame = { ::engine.isInitialized && engine.holdFrame }
+                sc.onGameRect = view.onGameRect
+                sc.onCoreRect = view.onCoreRect
+                view.safeCanvas = sc
+                view.visibility = View.GONE
+            }
+        } else null
+        val root = GameScreenView(this, safeCanvas ?: view, statusBar).apply {
             setBackgroundColor(Color.BLACK)
             viewport.gameDim = n3dsDim
             viewport.addView(n3dsDim, FrameLayout.LayoutParams(-1, -1))
@@ -3157,7 +3166,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         if (!companionClosed) Screens.bringToMainDisplay(this)
         com.pokedaisy.app.companion.ui.OptionColors.inGame = true
         goImmersive()
-        view.onResume()
+        if (view.safeCanvas == null) view.onResume()
         // Pick up any Settings changes made since launch.
         if (romCode.isNotEmpty()) com.pokedaisy.app.companion.i18n.L10n.apply(Prefs(this).appLanguage, romCode)
         reloadHotkeys()
@@ -3905,7 +3914,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
             view.unbindCoreBlocking()
             stopEngineWithResume()
         }
-        view.onPause()
+        if (view.safeCanvas == null) view.onPause()
     }
 
     /** Battery level for the companion's SETTINGS title and the status bar (see DeviceBattery). */

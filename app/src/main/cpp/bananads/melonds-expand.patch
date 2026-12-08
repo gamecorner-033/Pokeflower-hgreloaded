@@ -323,7 +323,36 @@ diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
              {
                  u32 pixeladdr = FirstPixelOffset + y + x;
                  ColorBuffer[pixeladdr] = color;
-@@ -1813,7 +1883,7 @@
+@@ -1740,18 +1810,26 @@
+ void SoftRenderer3D::FinishRendering()
+ {
+-    if (RenderThreadRunning.load(std::memory_order_relaxed) && !GPU3D.AbortFrame)
++    if (!SkippedFrame && RenderThreadRunning.load(std::memory_order_relaxed) && !GPU3D.AbortFrame)
+         Platform::Semaphore_Wait(Sema_RenderDone);
+ }
+ 
+ void SoftRenderer3D::RenderFrame()
+ {
++    // PokeDaisy: a frame nobody will see (GPU::SkippingFrame) isn't rendered; the next one renders whole.
++    SkippedFrame = GPU.SkippingFrame;
++    if (SkippedFrame)
++    {
++        RenderAnyway = true;
++        return;
++    }
+     auto textureDirty = GPU.VRAMDirty_Texture.DeriveState(GPU.VRAMMap_Texture, GPU);
+     auto texPalDirty = GPU.VRAMDirty_TexPal.DeriveState(GPU.VRAMMap_TexPal, GPU);
+ 
+     bool textureChanged = GPU.MakeVRAMFlat_TextureCoherent(textureDirty);
+     bool texPalChanged = GPU.MakeVRAMFlat_TexPalCoherent(texPalDirty);
+ 
+-    FrameIdentical = !(textureChanged || texPalChanged) && GPU3D.RenderFrameIdentical;
++    FrameIdentical = !RenderAnyway && !(textureChanged || texPalChanged) && GPU3D.RenderFrameIdentical;
++    RenderAnyway = false;
+ 
+     if (RenderThreadRunning.load(std::memory_order_relaxed))
+     {
+@@ -1813,7 +1891,7 @@
          return ScrolledLine;
      }
  
@@ -369,7 +398,36 @@ diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
 diff --git a/src/GPU.cpp b/src/GPU.cpp
 --- a/src/GPU.cpp
 +++ b/src/GPU.cpp
-@@ -1279,6 +1279,10 @@
+@@ -1152,22 +1152,25 @@
+     if (VCount < 192)
+     {
+         // draw
+         // note: this should start 48 cycles after the scanline start
+-        if (line < 192)
++        // PokeDaisy: a skipped frame draws only while a display capture needs the picture.
++        bool draw = !(SkipDraw && SkippingFrame) || CaptureEnable;
++        if (line < 192 && draw)
+             Rend->DrawScanline(line);
+-        if (line < 191)
++        if (line < 191 && draw)
+             Rend->DrawSprites(line+1);
+ 
+         NDS.CheckDMAs(0, 0x02);
+     }
+     else if (VCount == 215)
+     {
++        SkippingFrame = SkipDrawNext && !CaptureEnable;
+         Rend->Start3DRendering();
+     }
+-    else if (VCount == 262)
++    else if (VCount == 262 && !SkippingFrame)
+     {
+         // sprites are pre-rendered one scanline in advance
+         Rend->DrawSprites(0);
+     }
+ 
+     GPU2D_A.UpdateRegistersPostDraw(resetregs);
+@@ -1279,6 +1282,10 @@
      }
      else if (VCount == 192)
      {

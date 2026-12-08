@@ -48,6 +48,7 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
         set(v) {
             if (field == v) return
             field = v
+            safeCanvas?.stretch = v
             renderer.setStretch(v)
             reportGamePixel()
         }
@@ -245,23 +246,25 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
 
     private val safeDisplayMode = Prefs(context).safeDisplay
 
+    /** Non-null when SAFE DISPLAY renders via plain Canvas View instead of GLSurfaceView (avoids HWC SurfaceView black screens). */
+    var safeCanvas: SafeCanvasGameView? = null
+
     init {
         if (safeDisplayMode) {
-            // Low-RAM / Safe Display mode (e.g. Allwinner H700 / Mali-G31):
-            // GLES 2.0 + RGB_565 (no depth/stencil) + 360x240 fixed buffer cuts contiguous CMA
-            // swapchain allocations by ~8x to prevent disp_dma_map_core (dma_map_sg failed:0) black screens.
             setEGLContextClientVersion(2)
             setEGLConfigChooser(5, 6, 5, 0, 0, 0)
             holder.setFormat(android.graphics.PixelFormat.RGB_565)
             holder.setFixedSize(360, 240)
             preserveEGLContextOnPause = false
+            setRenderer(renderer)
+            renderMode = RENDERMODE_WHEN_DIRTY
         } else {
             // ES 3 where the GPU has it (SMOOTHING's shaders are GLSL ES 3.00, ScaleFX draws into half
             // floats); every other pass is GLSL ES 1.00, which an ES 3 context runs as well.
             setEGLContextClientVersion(if (GlCaps.gles3(context)) 3 else 2)
+            setRenderer(renderer)
+            renderMode = RENDERMODE_CONTINUOUSLY
         }
-        setRenderer(renderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
     }
 
     override fun surfaceCreated(holder: android.view.SurfaceHolder) {
@@ -311,6 +314,14 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
      * core's [publishFrame] copied out of them (a SIGSEGV in libc's memmove, Crashlytics).
      */
     fun bindCore(buffer: ByteBuffer, wideBuffer: ByteBuffer?, width: Int, height: Int) {
+        safeCanvas?.let { canvas ->
+            canvas.bind(buffer, width, height)
+            camera.frameW = width
+            camera.frameH = height
+            frameW = width
+            frameH = height
+            return
+        }
         renderer.bind(buffer, wideBuffer, width, height)
         // ZOOM / the look-around work in the game's own pixels: the GBA's 240x160, a Game Boy's 160x144.
         camera.frameW = width
@@ -334,6 +345,11 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
     /** Emu thread, right after a frame has run: hands the finished frame to the GL thread - the
      * wide one when the core drew it ([MgbaCore.pkWideWidth]), with the window it shows. */
     fun publishFrame() {
+        safeCanvas?.let { canvas ->
+            canvas.publishFrame()
+            publishedPlain++
+            return
+        }
         try {
             // A fast-forward frame the window wasn't drawn for: the screen keeps the last one (never a plain frame between).
             if (wide && MgbaCore.pkWideSkipped()) { publishSkipped++; return }
@@ -383,6 +399,7 @@ class EmulatorView(context: Context) : GLSurfaceView(context) {
      */
     fun unbindCoreBlocking() {
         // Takes the lock a frame's upload holds: once this returns, no upload is reading it.
+        safeCanvas?.unbind()
         renderer.unbind()
     }
 
