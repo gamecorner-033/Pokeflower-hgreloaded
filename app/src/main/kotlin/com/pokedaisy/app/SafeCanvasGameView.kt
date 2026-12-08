@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.view.View
 import java.nio.ByteBuffer
 
@@ -37,8 +38,8 @@ class SafeCanvasGameView(context: Context) : View(context) {
         }
 
     var holdFrame: () -> Boolean = { false }
-    var onGameRect: ((Rect?) -> Unit)? = null
-    var onCoreRect: ((Rect) -> Unit)? = null
+    var onGameRect: ((RectF?) -> Unit)? = null
+    var onCoreRect: ((RectF) -> Unit)? = null
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -105,7 +106,7 @@ class SafeCanvasGameView(context: Context) : View(context) {
             val top = (h - dh) / 2
             dst.set(left, top, left + dw, top + dh)
         }
-        val copy = Rect(dst)
+        val copy = RectF(dst)
         onGameRect?.invoke(copy)
         onCoreRect?.invoke(copy)
     }
