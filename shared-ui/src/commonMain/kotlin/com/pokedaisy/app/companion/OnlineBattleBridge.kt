@@ -55,11 +55,13 @@ private suspend fun ItemUse.writeOnlineRamSuspend(addr: Long, bytes: ByteArray):
 
 /**
  * Lockstep Wi-Fi battle coordinator driving the HeartGold Reloaded fixed Main RAM
- * mailbox (`PFB_MAILBOX_ADDR = 0x023C3000`, `include/pfb_battle.h`).
+ * mailbox (`PFB_MAILBOX_ADDR = 0x023C7300` and `PFB_OPP_PARTY_ADDR = 0x023D0000`,
+ * matching `include/pfb_battle.h`).
  * Works across all PokeFlower DS cores (DSperate, BananaDS, melonDS).
  */
 object OnlineBattleBridge {
-    private const val PFB_MAILBOX_ADDR = 0x023C3000L
+    private const val PFB_MAILBOX_ADDR = 0x023C7300L
+    private const val PFB_OPP_PARTY_ADDR = 0x023D0000L
     private const val PFB_MAGIC = 0x50464231L
     private const val PFB_VERSION = 1
 
@@ -76,7 +78,8 @@ object OnlineBattleBridge {
     private const val PFB_RESULT_LOSE = 2
     private const val PFB_RESULT_DRAW = 3
 
-    private const val PFB_MAILBOX_SIZE = 0x5C0
+    private const val PFB_MAILBOX_SIZE = 0x38
+    private const val PFB_OPP_PARTY_SIZE = 6 * 236
     private const val OPPONENT_TURN_TIMEOUT_MS = 90_000L
 
     var state by mutableStateOf(OnlineBattleUiState())
@@ -384,6 +387,7 @@ object OnlineBattleBridge {
 
         val cur = state
         val payload = ByteArray(PFB_MAILBOX_SIZE)
+        val oppParty = ByteArray(PFB_OPP_PARTY_SIZE)
         val oppCount = session.oppPartyPk4.size.coerceIn(1, 6)
         payload[0x08] = if (session.levelRule.equals("OPEN", ignoreCase = true)) 1 else 0
         payload[0x09] = oppCount.toByte()
@@ -394,13 +398,14 @@ object OnlineBattleBridge {
         for (i in 0 until oppCount) {
             val mon = session.oppPartyPk4[i]
             if (mon.size == 236) {
-                mon.copyInto(payload, 0x38 + i * 236)
+                mon.copyInto(oppParty, i * 236)
             }
         }
 
-        // Write body (+0x08..+0x5BF) BEFORE header (+0x00..+0x07) so ROM never sees partial data.
+        // Write opponent party + mailbox body (+0x08..+0x37) BEFORE header (+0x00..+0x07) so ROM never sees partial data.
+        val okParty = itemUse.writeOnlineRamSuspend(PFB_OPP_PARTY_ADDR, oppParty)
         val bodyBytes = payload.copyOfRange(0x08, PFB_MAILBOX_SIZE)
-        val okBody = itemUse.writeOnlineRamSuspend(PFB_MAILBOX_ADDR + 0x08, bodyBytes)
+        val okBody = if (okParty) itemUse.writeOnlineRamSuspend(PFB_MAILBOX_ADDR + 0x08, bodyBytes) else false
 
         val header = ByteArray(8)
         writeU32Le(header, 0x00, PFB_MAGIC)
@@ -408,7 +413,7 @@ object OnlineBattleBridge {
         header[0x05] = PFB_STATE_LAUNCH_REQ.toByte()
         header[0x06] = if (session.isHost) 1 else 0
         header[0x07] = if (session.format.equals("DOUBLES", ignoreCase = true)) 1 else 0
-        val okHdr = if (okBody) itemUse.writeOnlineRamSuspend(PFB_MAILBOX_ADDR, header) else false
+        val okHdr = if (okParty && okBody) itemUse.writeOnlineRamSuspend(PFB_MAILBOX_ADDR, header) else false
 
         if (okHdr) {
             lastHubPollMark = TimeSource.Monotonic.markNow()
