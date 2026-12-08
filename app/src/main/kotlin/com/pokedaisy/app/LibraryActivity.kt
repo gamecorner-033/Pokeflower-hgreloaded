@@ -656,6 +656,7 @@ class LibraryActivity : ComponentActivity() {
         super.onPause()
         isResumed = false
         setup?.capture?.cancel()
+        menuStick.stop()
     }
 
     override fun onResume() {
@@ -2329,6 +2330,9 @@ class LibraryActivity : ComponentActivity() {
     /** B / BACK went to a window: its key up is that window's too (or Android's own BACK would follow). */
     private var backTaken = false
 
+    /** Left-stick D-pad navigation for non-touchscreen handhelds. */
+    private val menuStick by lazy { MenuStickNavigator(::dispatchKeyEvent) }
+
     // Setup's GAME BUTTONS: analog L2 / R2 (Retroid's triggers send no keys) as BUTTON_L2 / R2, like the game takes them.
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val capture = setup?.capture
@@ -2337,6 +2341,7 @@ class LibraryActivity : ComponentActivity() {
                 maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS), event.getAxisValue(MotionEvent.AXIS_THROTTLE)),
             )
         ) return true
+        if (capture?.active != true && menuStick.onMotion(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
 

@@ -2,7 +2,6 @@ package com.pokedaisy.app.companion.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -376,6 +375,31 @@ fun OnlineScreen(
         if (pcPickPurpose != null) pcPickPurpose = null else openProfile = null
     }
 
+    // Controller B / BACK steps out of PC picker, Trainer profile, and GTS inbox before leaving the tab.
+    CompanionBackHandler(enabled = pcPickPurpose != null) { pcPickPurpose = null }
+    CompanionBackHandler(enabled = pcPickPurpose == null && openProfile != null) { openProfile = null }
+    CompanionBackHandler(enabled = pcPickPurpose == null && openProfile == null && showInbox) { showInbox = false }
+
+    // Controller X / Y cycles Online Hub sub-tabs (LOBBY / GTS / TRADE / BOARD) without needing to scroll back up.
+    CompanionKeyHandler(enabled = pcPickPurpose == null && openProfile == null) { key, repeat ->
+        if (repeat) return@CompanionKeyHandler false
+        when (key) {
+            MenuKey.X -> {
+                val tabs = OnlineSubTab.entries
+                subTab = tabs[(tabs.indexOf(subTab) + 1) % tabs.size]
+                showInbox = false
+                true
+            }
+            MenuKey.Y -> {
+                val tabs = OnlineSubTab.entries
+                subTab = tabs[(tabs.indexOf(subTab) - 1 + tabs.size) % tabs.size]
+                showInbox = false
+                true
+            }
+            else -> false
+        }
+    }
+
     if (pcPickPurpose != null) {
         PcBoxPickerView(
             title = when (val p = pcPickPurpose!!) {
@@ -437,7 +461,7 @@ fun OnlineScreen(
                     label = label,
                     m = small,
                     emphasis = subTab == tab,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusStart(subTab == tab),
                     onClick = { subTab = tab; showInbox = false },
                 )
             }
@@ -454,7 +478,8 @@ fun OnlineScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 GbaText(notice!!, OptionColors.value, OptionColors.valueShadow, small, Modifier.weight(1f), maxLines = 2)
-                GbaText("OK", OptionColors.label, OptionColors.labelShadow, small, Modifier.clickable { notice = null }.padding(start = m.u * 4))
+                Spacer(Modifier.width(m.u * 4))
+                OptionButton("OK", small, onClick = { notice = null })
             }
         }
 
@@ -760,7 +785,9 @@ private fun LobbyPane(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenProfile(p.playerId) }
+                                .focusRow()
+                                .soundClickable { onOpenProfile(p.playerId) }
+                                .menuFocusAction(true) { onOpenProfile(p.playerId) }
                                 .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
                                 .padding(vertical = u * 2, horizontal = u * 2),
                             verticalAlignment = Alignment.CenterVertically,
@@ -932,7 +959,7 @@ private fun GtsPane(
                         OptionColors.mutedShadow,
                         small,
                     )
-                    GbaText("REFRESH", OptionColors.value, OptionColors.valueShadow, small, Modifier.clickable { onRefresh() })
+                    OptionButton("REFRESH", small, onClick = onRefresh)
                 }
                 Spacer(Modifier.height(u * 2))
                 if (listings.isEmpty() && !loading) {
@@ -1116,8 +1143,9 @@ private fun LeaderboardPane(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .background(if (isMe) OptionColors.rowSelected else Color.Transparent)
-                                .clickable { onOpenProfile(e.playerId) }
+                                .focusRow(selected = isMe)
+                                .soundClickable { onOpenProfile(e.playerId) }
+                                .menuFocusAction(true) { onOpenProfile(e.playerId) }
                                 .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
                                 .padding(vertical = u * 3, horizontal = u * 2),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1328,7 +1356,9 @@ private fun PcBoxPickerView(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { onPick(mon) }
+                                .focusRow()
+                                .soundClickable { onPick(mon) }
+                                .menuFocusAction(true) { onPick(mon) }
                                 .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
                                 .padding(vertical = u * 3, horizontal = u * 2),
                             verticalAlignment = Alignment.CenterVertically,

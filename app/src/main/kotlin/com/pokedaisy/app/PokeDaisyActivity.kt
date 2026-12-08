@@ -3162,6 +3162,8 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         if (romCode.isNotEmpty()) com.pokedaisy.app.companion.i18n.L10n.apply(Prefs(this).appLanguage, romCode)
         reloadHotkeys()
         hotkeysOn = Prefs(this).hotkeysEnabled
+        NdsVirtualStylus.enabled = Prefs(this).virtualStylus
+        NdsVirtualStylus.speedMode = Prefs(this).virtualStylusSpeed
         input.setControls(GbaControls.load(controlsDir))
         if (::engine.isInitialized) {
             engine.ffMaxSpeed = Prefs(this).ffMaxSpeed
@@ -3831,6 +3833,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         movingSince = 0L
         if (moving) { movePause = true; return }
         setBottomFocus(false)
+        NdsVirtualStylus.reset()
         // CUSTOMIZE over the game closes with what's picked (each pick is saved already, like a SETTINGS row).
         closeCustomize(keep = true)
         pauseGame()
@@ -4227,6 +4230,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
             cancelRewindForOverlay()
             // The OS may deliver UP to another window. Reset the old parser's owners before focus returns.
             if (::hotkeys.isInitialized) hotkeys.releaseAll().forEach(::handleHotkey)
+            NdsVirtualStylus.reset()
             gameActions.cancelHardware()
         }
     }
@@ -5830,6 +5834,13 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         menuKeyTakes(event)?.let { return it }
         quickMenuTakes(event)?.let { return it }
         dsBattleTakes(event)?.let { return it }
+        // Right-stick virtual DS stylus: R3 taps and holds/drags the DS touch screen (replaces GBA-only ZOOM R3 in DS games).
+        if (romIsNds && NdsVirtualStylus.enabled && event.keyCode == KeyEvent.KEYCODE_BUTTON_THUMBR) {
+            if (!down || event.repeatCount == 0) {
+                NdsVirtualStylus.onTap(down, ::wakeDsTouchForStylus)
+            }
+            return true
+        }
         if (hotkeyTakes(event.keyCode, down, repeat = down && event.repeatCount > 0)) return true
         battleSteerTakes(event)?.let { return it }
         if (input.onKey(event.keyCode, down)) {
@@ -6278,12 +6289,18 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         if (dsBattleMenu.mode != 0 && dsBattleMotion(event)) return true
         if (coopOverlayUp() && coopMotion(event)) return true
         if (event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
-            // The right stick: WIDE's look-around (WideCamera). Most pads report it as Z / RZ, some as RX / RY.
+            // The right stick: DS virtual stylus on DS games, or WIDE's look-around (WideCamera) on GBA. Most pads report Z / RZ, some RX / RY.
             fun axis(a: Int, b: Int) = event.getAxisValue(a).let { v -> if (kotlin.math.abs(v) > 0.05f) v else event.getAxisValue(b) }
-            view.camera.stickX = axis(MotionEvent.AXIS_Z, MotionEvent.AXIS_RX)
-            view.camera.stickY = axis(MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY)
-            if (view.wide && maxOf(kotlin.math.abs(view.camera.stickX), kotlin.math.abs(view.camera.stickY)) > 0.6f) {
-                com.pokedaisy.app.companion.FeatureTips.used(TipId.ZOOM)
+            val rx = axis(MotionEvent.AXIS_Z, MotionEvent.AXIS_RX)
+            val ry = axis(MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY)
+            if (romIsNds && NdsVirtualStylus.enabled) {
+                NdsVirtualStylus.onStick(rx, ry, ::wakeDsTouchForStylus)
+            } else {
+                view.camera.stickX = rx
+                view.camera.stickY = ry
+                if (view.wide && maxOf(kotlin.math.abs(view.camera.stickX), kotlin.math.abs(view.camera.stickY)) > 0.6f) {
+                    com.pokedaisy.app.companion.FeatureTips.used(TipId.ZOOM)
+                }
             }
         }
         // A 3DS game: the left stick is the circle pad, the hat the D-pad (N3dsSession), not the app's stick-as-D-pad.
@@ -6296,6 +6313,17 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         if (GbaInput.motionBits(event)?.let { it != 0 } == true) letHeldBackThrough()
         if (input.onMotion(event)) return true
         return super.onGenericMotionEvent(event)
+    }
+
+    /** Shows the DS touch screen when the player starts using the right-stick virtual stylus. */
+    private fun wakeDsTouchForStylus() {
+        if (!romIsNds) return
+        if (dsFloats.value && !dsWindowManual.value && !(::engine.isInitialized && engine.dsTouchWanted.value)) {
+            dsWindowManual.value = true
+        }
+        if (dsBottom?.showingCompanion == true) {
+            dsBottom?.show(false)
+        }
     }
 
     /** An analog trigger as its key. A pad that also sends the key itself is harmless: the hotkeys

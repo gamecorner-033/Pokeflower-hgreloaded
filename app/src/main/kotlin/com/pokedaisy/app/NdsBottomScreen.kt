@@ -121,6 +121,7 @@ object NdsBottomFrame {
 
     internal fun attach(v: NdsTouchScreenView) = views.add(v)
     internal fun detach(v: NdsTouchScreenView) = views.remove(v)
+    internal fun invalidateViews() { for (v in views) v.postInvalidateOnAnimation() }
 
     /** The bottom display's content for a DS game: its touch screen, on black. */
     fun content(context: Context): View = FrameLayout(context).apply {
@@ -331,6 +332,7 @@ class NdsTouchScreenView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         NdsBottomFrame.copyInto(bitmap)
         canvas.drawBitmap(bitmap, null, dst, paint)
+        NdsVirtualStylus.draw(canvas, dst)
     }
 
     @SuppressLint("ClickableViewAccessibility")

@@ -784,6 +784,16 @@ class Prefs(
         get() = p.getBoolean("safe_display", false)
         set(v) = p.edit().putBoolean("safe_display", v).apply()
 
+    /** VIRTUAL STYLUS: right stick moves an on-screen DS stylus cursor and R3 taps/drags (for non-touch handhelds). */
+    var virtualStylus: Boolean
+        get() = p.getBoolean("virtual_stylus", true)
+        set(v) = p.edit().putBoolean("virtual_stylus", v).apply()
+
+    /** VIRTUAL STYLUS SPEED: 0 = SLOW, 1 = NORMAL, 2 = FAST. */
+    var virtualStylusSpeed: Int
+        get() = p.getInt("virtual_stylus_speed", 1).coerceIn(0, 2)
+        set(v) = p.edit().putInt("virtual_stylus_speed", v.coerceIn(0, 2)).apply()
+
     /** Applies the 1-click Low-End Mode preset while leaving every individual toggle editable afterward. */
     fun applyLowEndMode(on: Boolean) {
         lowEndMode = on

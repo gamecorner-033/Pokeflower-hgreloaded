@@ -342,12 +342,16 @@ class SettingsActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         capture.cancel()
+        menuStick.stop()
     }
 
     override fun onDestroy() {
         coop.leave()
         super.onDestroy()
     }
+
+    /** Left-stick D-pad navigation for non-touchscreen handhelds. */
+    private val menuStick by lazy { MenuStickNavigator(::dispatchKeyEvent) }
 
     // Analog L2 / R2 (Retroid's triggers send no keys): captured as BUTTON_L2 / R2, the keys the game
     // screen turns them into.
@@ -357,6 +361,7 @@ class SettingsActivity : ComponentActivity() {
                 maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS), event.getAxisValue(MotionEvent.AXIS_THROTTLE)),
             )
         ) return true
+        if (!capture.active && menuStick.onMotion(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
 
@@ -1358,6 +1363,21 @@ class SettingsActivity : ComponentActivity() {
             SettingRow(tk("QUICK MENU"), null, subtitle = "Actions on a held button", labelBadge = com.pokedaisy.app.companion.ui.quickMenuBadge(), opensPage = true) { screen = Screen.QUICK_MENU },
             // The on-screen buttons: when they show, layouts, size, extras, EDIT LAYOUT; the game picks it up on resume.
             SettingRow(tk("TOUCH CONTROLS"), prefs.touchControlsStyle.show.label, labelBadge = com.pokedaisy.app.companion.ui.touchControlsBadge(), opensPage = true, subtitle = "The on-screen buttons: layout, look, skins") { screen = Screen.TOUCH },
+            SettingRow("VIRTUAL DS STYLUS", onOff(prefs.virtualStylus), subtitle = "Right stick moves DS stylus, R3 taps & drags") {
+                prefs.virtualStylus = !prefs.virtualStylus
+                NdsVirtualStylus.enabled = prefs.virtualStylus
+                revision++
+            },
+            run {
+                val speeds = listOf("SLOW", "NORMAL", "FAST")
+                SettingRow("STYLUS SPEED", speeds[prefs.virtualStylusSpeed.coerceIn(0, 2)], subtitle = "Cursor speed for the right-stick DS stylus") {
+                    selector = Selector("STYLUS SPEED", speeds, speeds[prefs.virtualStylusSpeed.coerceIn(0, 2)]) { l ->
+                        prefs.virtualStylusSpeed = speeds.indexOf(l).coerceIn(0, 2)
+                        NdsVirtualStylus.speedMode = prefs.virtualStylusSpeed
+                        revision++
+                    }
+                }
+            }.takeIf { prefs.virtualStylus },
             groupTitle(tk("APP")),
             // Tap: look for a newer release on the website now.
             SettingRow(tk("VERSION"), if (updates.checking) tk("CHECKING…") else BuildConfig.VERSION_NAME) { updates.check(manual = true) },
