@@ -794,6 +794,11 @@ class Prefs(
         get() = p.getInt("virtual_stylus_speed", 1).coerceIn(0, 2)
         set(v) = p.edit().putInt("virtual_stylus_speed", v.coerceIn(0, 2)).apply()
 
+    /** AUTO BATTLE TEXT: auto-advance battle & end-of-battle text boxes hands-free without touching move selection. */
+    var autoBattleText: Boolean
+        get() = p.getBoolean("auto_battle_text", false)
+        set(v) = p.edit().putBoolean("auto_battle_text", v).apply()
+
     /** Applies the 1-click Low-End Mode preset while leaving every individual toggle editable afterward. */
     fun applyLowEndMode(on: Boolean) {
         lowEndMode = on

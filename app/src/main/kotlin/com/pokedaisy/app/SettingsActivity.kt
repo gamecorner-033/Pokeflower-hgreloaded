@@ -969,6 +969,24 @@ class SettingsActivity : ComponentActivity() {
             SettingRow(tk("REWIND"), if (prefs.rewind) tk("ON") else tk("OFF")) { prefs.rewind = !prefs.rewind; revision++ },
             // FF MODE and FF MUSIC: set once and rarely touched, on their own page (the companion's has SCENE SPEEDS too).
             SettingRow(tk("SPEED OPTIONS"), null, subtitle = "FF mode and FF music", opensPage = true) { screen = Screen.SPEED },
+            run {
+                val speeds = listOf(0f to "OFF", 1.5f to "1.5x", 2f to "2x", 3f to "3x", 4f to "4x")
+                val cur = speeds.minByOrNull { kotlin.math.abs(it.first - prefs.battleSpeed) }?.second ?: "OFF"
+                SettingRow("BATTLE SPEED", cur, subtitle = "Auto speed-up during battles (e.g. 2x)") {
+                    selector = Selector("BATTLE SPEED", speeds.map { it.second }, cur) { picked ->
+                        prefs.battleSpeed = speeds.first { it.second == picked }.first
+                        revision++
+                    }
+                }
+            },
+            SettingRow("INSTANT TEXT", onOff(prefs.instantText), subtitle = "Print dialogue immediately (melonDS & BananaDS)") {
+                prefs.instantText = !prefs.instantText
+                revision++
+            },
+            SettingRow("AUTO BATTLE TEXT", onOff(prefs.autoBattleText), subtitle = "Auto-advance battle & end-of-battle text boxes") {
+                prefs.autoBattleText = !prefs.autoBattleText
+                revision++
+            },
             groupTitle(tk("SOUND")),
             // The game's loudness under the device's own volume (100% = the device's); MUTE GAME keeps it for after.
             SettingRow(tk("GAME VOLUME"), com.pokedaisy.app.companion.ui.gameVolumeLabel(prefs.gameVolume),

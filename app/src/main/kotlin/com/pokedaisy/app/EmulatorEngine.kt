@@ -197,6 +197,10 @@ class EmulatorEngine(
     /** RELAXED AUDIO BUFFER ([Prefs.relaxedAudioBuffer]): doubles AudioTrack buffer size on slower CPUs. */
     @Volatile var relaxedAudioBuffer = false
 
+    /** AUTO BATTLE TEXT ([Prefs.autoBattleText]): pulses B during DS battle text boxes (never during move input). */
+    @Volatile var autoBattleText = false
+    private var autoBattleTextTick = 0
+
     /** Desired option state for the loaded game. */
     val gameOptions get() = playback.options
     @Volatile var onShinyChanged: () -> Unit = {}
@@ -1514,7 +1518,18 @@ class EmulatorEngine(
                 else -> (stepFrames - 1).coerceAtLeast(0)
             }
             lastDpad = dpad
-            MgbaCore.pkSetKeys(keys)
+            val outKeys = if (
+                nds && autoBattleText &&
+                (fieldState and MgbaCore.FIELD_BATTLE != 0) &&
+                (fieldState and MgbaCore.FIELD_BATTLE_INPUT == 0) &&
+                keys == 0
+            ) {
+                if ((autoBattleTextTick++ % 10) == 0) com.pokedaisy.app.companion.data.CoreKey.B else 0
+            } else {
+                autoBattleTextTick = 0
+                keys
+            }
+            MgbaCore.pkSetKeys(outKeys)
             if (nds) {
                 if (ndsScale != ndsScaleSet) {
                     MgbaCore.pkNdsSetScale(ndsScale)

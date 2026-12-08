@@ -1340,10 +1340,11 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
     private fun dsSwitchWorks(): Boolean =
         romIsNds && ::engine.isInitialized && engine.dsSwitchMapped && (dsSwitchBattle() != null || dsSwitchBattle5() != null)
 
-    /** INSTANT TEXT and REUSABLE TMS on a DS game: the Gen 4 carts on melonDS (DsInstantText / DsReusableTms: code of ours,
-     * none on DSperate). */
+    /** INSTANT TEXT and REUSABLE TMS on a DS game: Gen 4 carts on melonDS or BananaDS (both support JIT code writes). */
     private fun dsInstantTextWorks(host: EmulatorEngine? = if (::engine.isInitialized) engine else null): Boolean =
-        romIsNds && romBlocked == null && !dsperate && host != null && host.ndsGameCode.take(3) in DS_TEXT_CODES
+        romIsNds && romBlocked == null &&
+            (dsCoreId == com.pokedaisy.app.companion.DsCore.CORE_MELONDS || dsCoreId == com.pokedaisy.app.companion.DsCore.CORE_BANANADS) &&
+            host != null && host.ndsGameCode.take(3) in DS_TEXT_CODES
 
 
     private fun dsKeyItemsWork(): Boolean = romBlocked == null &&
@@ -1700,7 +1701,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         if (dsCapOnMelonDs) ids += com.pokedaisy.app.companion.SharedSetting.LEVEL_CAP
         if (dsCart.hmFree) ids += com.pokedaisy.app.companion.SharedSetting.NO_HMS_NEEDED
         if (dsCart.tradeEvo) ids += com.pokedaisy.app.companion.SharedSetting.TRADE_EVOS
-        if (::engine.isInitialized && engine.ndsGameCode.take(3) in DS_TEXT_CODES) {
+        if (dsCoreId != com.pokedaisy.app.companion.DsCore.CORE_BANANADS && ::engine.isInitialized && engine.ndsGameCode.take(3) in DS_TEXT_CODES) {
             ids += com.pokedaisy.app.companion.SharedSetting.INSTANT_TEXT
             ids += com.pokedaisy.app.companion.SharedSetting.REUSABLE_TMS
         }
@@ -3094,6 +3095,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
         e.dsFrameSkipMode = p.dsFrameSkip
         e.companionPollMode = p.companionPollMode
         e.relaxedAudioBuffer = p.relaxedAudioBuffer
+        e.autoBattleText = p.autoBattleText
         applyGameOptions(e.gameOptions, e)
     }
 

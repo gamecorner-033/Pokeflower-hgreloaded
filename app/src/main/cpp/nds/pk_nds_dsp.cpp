@@ -237,6 +237,13 @@ int resample(ds::spu::Spu& spu, std::vector<s16>& in, double& pos, double rate, 
     size_t used = std::min((size_t) pos, have);
     in.erase(in.begin(), in.begin() + (ptrdiff_t) (used * 2));
     pos -= (double) used;
+    // Clamp stale backlog (e.g. after X-menu / battle fast transitions) so audio never lags or stutters.
+    constexpr size_t MAX_BACKLOG_FRAMES = 2048;
+    if (in.size() > MAX_BACKLOG_FRAMES * 2) {
+        const size_t drop = (in.size() / 2) - MAX_BACKLOG_FRAMES;
+        in.erase(in.begin(), in.begin() + (ptrdiff_t) (drop * 2));
+        pos = std::max(0.0, pos - (double) drop);
+    }
     return got;
 }
 

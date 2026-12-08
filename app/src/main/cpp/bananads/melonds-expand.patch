@@ -398,36 +398,19 @@ diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
 diff --git a/src/GPU.cpp b/src/GPU.cpp
 --- a/src/GPU.cpp
 +++ b/src/GPU.cpp
-@@ -1152,22 +1152,25 @@
-     if (VCount < 192)
-     {
-         // draw
-         // note: this should start 48 cycles after the scanline start
--        if (line < 192)
-+        // PokeDaisy: a skipped frame draws only while a display capture needs the picture.
-+        bool draw = !(SkipDraw && SkippingFrame) || CaptureEnable;
-+        if (line < 192 && draw)
-             Rend->DrawScanline(line);
--        if (line < 191)
-+        if (line < 191 && draw)
-             Rend->DrawSprites(line+1);
+@@ -1160,9 +1160,11 @@
  
          NDS.CheckDMAs(0, 0x02);
      }
      else if (VCount == 215)
      {
++        // PokeDaisy: skip only 3D rasterization on skipped frames; keep Banana2D scanlines running for lazy-frame sync.
 +        SkippingFrame = SkipDrawNext && !CaptureEnable;
          Rend->Start3DRendering();
      }
--    else if (VCount == 262)
-+    else if (VCount == 262 && !SkippingFrame)
+     else if (VCount == 262)
      {
-         // sprites are pre-rendered one scanline in advance
-         Rend->DrawSprites(0);
-     }
- 
-     GPU2D_A.UpdateRegistersPostDraw(resetregs);
-@@ -1279,6 +1282,10 @@
+@@ -1279,6 +1281,10 @@
      }
      else if (VCount == 192)
      {

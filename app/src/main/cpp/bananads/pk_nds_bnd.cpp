@@ -828,10 +828,29 @@ int pk_ndsb_field_bits(void)
     return bits;
 }
 
-// The game's own functions (PC / FLY) hook the app's melonDS: none here.
-// INSTANT TEXT / REUSABLE TMS's code writes (pk_nds.cpp's, with its JIT invalidation): not here, as on DSperate. The
-// app offers them on melonDS only (PokeDaisyActivity.dsperate), so this just answers no.
-bool pk_ndsb_code_write(uint32_t, const uint8_t*, int) { return false; }
+// INSTANT TEXT / REUSABLE TMS code writes into Main RAM or spare ARM9 ITCM, invalidating BananaDS's JIT blocks.
+bool pk_ndsb_code_write(uint32_t addr, const uint8_t* src, int len)
+{
+    if (!ds || !src || len <= 0) return false;
+    if ((addr & 0xFF000000u) == 0x02000000u) {
+        for (int i = 0; i < len; i++) ds->nds->MainRAM[(addr + (u32) i) & ds->nds->MainRAMMask] = src[i];
+#ifdef JIT_ENABLED
+        for (u32 a = addr & ~3u; a < addr + (u32) len; a += 4)
+            ds->nds->JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(a);
+#endif
+        return true;
+    }
+    if (addr >= 0x01FFE000u && addr + (u32) len <= 0x02000000u) {
+        for (int i = 0; i < len; i++)
+            ds->nds->ARM9.ITCM[(addr + (u32) i) & (ITCMPhysicalSize - 1)] = src[i];
+#ifdef JIT_ENABLED
+        for (u32 a = addr & ~3u; a < addr + (u32) len; a += 4)
+            ds->nds->JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(a);
+#endif
+        return true;
+    }
+    return false;
+}
 // The DS bag's USE runs the game's own functions (pk_nds_call.cpp): melonDS only (PokeDaisyActivity.dsCalls), as on
 // DSperate. Every pk_nds_cores.h call must be here, or pk_nds_bnd_load.cpp's dlsym fails and BananaDS doesn't load.
 void pk_ndsb_item5_effect(const uint32_t[6]) {}
