@@ -82,22 +82,29 @@ private val QUICK_CHATS = listOf("LF Battle!", "LF Trade!", "GG!", "Check GTS!")
  */
 @Composable
 fun OnlineHeartbeatEffect(snapshot: SnapshotView) {
-    val active = snapshot.hasData && snapshot.game.isDsGame && snapshot.party.isNotEmpty()
-    var lastBadges by remember(snapshot.game) { mutableIntStateOf(-1) }
-    var lastSyncTick by remember(snapshot.game) { mutableIntStateOf(0) }
+    val active = snapshot.hasData &&
+        snapshot.game.isDsGame &&
+        snapshot.party.isNotEmpty() &&
+        snapshot.trainerName.isNotBlank() &&
+        snapshot.trainerId != 0
+    val playerId = if (active) OnlineHubClient.playerIdFor(snapshot) else ""
+    var lastBadges by remember(snapshot.game, playerId) { mutableIntStateOf(-1) }
+    var lastSyncTick by remember(snapshot.game, playerId) { mutableIntStateOf(0) }
 
     val currentBadges = if (active) OnlineHubClient.badgesMaskFor(snapshot) else -1
 
-    // Detect newly earned badge bits (0 -> 1) after initial boot read
-    LaunchedEffect(active, currentBadges) {
-        if (!active || currentBadges < 0) return@LaunchedEffect
+    // Detect a single newly earned badge bit (0 -> 1) after the save's initial badges have loaded.
+    // Ignoring multi-badge jumps prevents title-screen / save-load transitions from stamping all
+    // previously earned badges with the player's current higher-level party.
+    LaunchedEffect(active, playerId, currentBadges) {
+        if (!active || playerId.isEmpty() || currentBadges < 0) return@LaunchedEffect
         val prev = lastBadges
         lastBadges = currentBadges
         if (prev >= 0) {
             val newlyEarned = (0 until 16).filter { bit ->
                 ((prev shr bit) and 1) == 0 && ((currentBadges shr bit) and 1) == 1
             }
-            if (newlyEarned.isNotEmpty()) {
+            if (newlyEarned.size == 1) {
                 val team = OnlineHubClient.partySummaries(snapshot.party)
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -112,8 +119,8 @@ fun OnlineHeartbeatEffect(snapshot: SnapshotView) {
     }
 
     // Periodic lightweight heartbeat every 25s while playing
-    LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
+    LaunchedEffect(active, playerId) {
+        if (!active || playerId.isEmpty()) return@LaunchedEffect
         while (true) {
             withContext(Dispatchers.IO) {
                 runCatching { OnlineHubClient.heartbeat(snapshot) }

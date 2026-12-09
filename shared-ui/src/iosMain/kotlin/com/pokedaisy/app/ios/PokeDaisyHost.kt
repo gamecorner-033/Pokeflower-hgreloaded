@@ -371,6 +371,7 @@ object PokeDaisyHost {
                                 com.pokedaisy.app.companion.ui.QuickMenu(panels.quickMenu, snapshot, actions,
                                     currentSettings!!.quickMenuActions, gamePrefs.fieldHudStyle.look)
                             }
+                            com.pokedaisy.app.companion.ui.OnlineHeartbeatEffect(snapshot)
                             com.pokedaisy.app.companion.OnlineBattleBridgeEffect(snapshot, items)
                             com.pokedaisy.app.companion.ui.HealedAnimation(
                                 healShow,

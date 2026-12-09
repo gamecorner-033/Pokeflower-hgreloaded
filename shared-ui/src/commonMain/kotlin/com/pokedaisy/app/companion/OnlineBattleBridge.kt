@@ -199,6 +199,20 @@ object OnlineBattleBridge {
             OnlineBattlePhase.WAITING_TURN -> {
                 val hdr = itemUse.readOnlineRamSuspend(PFB_MAILBOX_ADDR, 0x28) ?: return
                 if (hdr.size < 0x28 || readU32Le(hdr, 0x00) != PFB_MAGIC) {
+                    // If the game was reset mid-battle, mailbox magic is cleared; close the hub session cleanly.
+                    if (cur.phase == OnlineBattlePhase.IN_BATTLE || cur.phase == OnlineBattlePhase.WAITING_TURN) {
+                        if (finishReportedChallenge != cur.challengeId) {
+                            finishReportedChallenge = cur.challengeId
+                            withContext(Dispatchers.IO) {
+                                runCatching { OnlineHubClient.battleSessionCancel(cur.challengeId, cur.playerId) }
+                            }
+                        }
+                        state = OnlineBattleUiState()
+                        activeSession = null
+                        mailboxWrittenForChallenge = 0
+                        lastSubmittedTurnKey = ""
+                        turnWaitKey = ""
+                    }
                     return
                 }
                 val mbState = hdr[0x05].toInt() and 0xFF
@@ -314,6 +328,10 @@ object OnlineBattleBridge {
                                 val winnerId = if (mbResult == PFB_RESULT_WIN) cur.playerId else oppId
                                 withContext(Dispatchers.IO) {
                                     runCatching { OnlineHubClient.battleSessionFinish(cur.challengeId, cur.playerId, winnerId) }
+                                }
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { OnlineHubClient.battleSessionCancel(cur.challengeId, cur.playerId) }
                                 }
                             }
                             clearMailbox(itemUse)
