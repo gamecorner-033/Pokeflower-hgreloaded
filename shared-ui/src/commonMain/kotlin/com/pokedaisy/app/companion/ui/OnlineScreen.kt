@@ -85,7 +85,7 @@ fun OnlineHeartbeatEffect(snapshot: SnapshotView) {
     val active = snapshot.hasData &&
         snapshot.game.isDsGame &&
         snapshot.party.isNotEmpty() &&
-        snapshot.trainerName.isNotBlank() &&
+        !snapshot.trainerName.isNullOrBlank() &&
         snapshot.trainerId != 0
     val playerId = if (active) OnlineHubClient.playerIdFor(snapshot) else ""
     var lastBadges by remember(snapshot.game, playerId) { mutableIntStateOf(-1) }
