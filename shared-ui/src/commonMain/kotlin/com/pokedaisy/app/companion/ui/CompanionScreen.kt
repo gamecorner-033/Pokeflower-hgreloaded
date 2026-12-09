@@ -221,7 +221,6 @@ fun CompanionScreen(
         var loaded by remember { mutableStateOf(ready) }
         LaunchedEffect(ready) { if (ready) loaded = true }
         OnlineHeartbeatEffect(snapshot)
-        OnlineBattleBridgeEffect(snapshot, itemUse)
         // The PARTY tab's open summary (MonDetailScreen), by party index so it
         // follows live data; null = the party slots.
         var detailIndex by remember { mutableStateOf(initialMonIndex) }

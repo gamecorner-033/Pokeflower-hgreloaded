@@ -88,6 +88,7 @@ object OnlineBattleBridge {
     private var activeSession: HubBattleSession? = null
     private var mailboxWrittenForChallenge = 0
     private var lastSubmittedTurnKey = ""
+    private var turnWaitKey = ""
     private var turnWaitMark = TimeSource.Monotonic.markNow()
     private var lastHubPollMark = TimeSource.Monotonic.markNow()
     private var finishReportedChallenge = 0
@@ -113,6 +114,7 @@ object OnlineBattleBridge {
         activeSession = null
         mailboxWrittenForChallenge = 0
         lastSubmittedTurnKey = ""
+        turnWaitKey = ""
         finishReportedChallenge = 0
 
         state = OnlineBattleUiState(
@@ -217,6 +219,7 @@ object OnlineBattleBridge {
 
                     PFB_STATE_IN_BATTLE -> {
                         lastSubmittedTurnKey = ""
+                        turnWaitKey = ""
                         if (cur.phase != OnlineBattlePhase.IN_BATTLE || cur.turnNumber != turnNumber) {
                             state = cur.copy(
                                 phase = OnlineBattlePhase.IN_BATTLE,
@@ -235,15 +238,19 @@ object OnlineBattleBridge {
                     PFB_STATE_WAIT_ACTION -> {
                         val turnKey = "$turnNumber:$subTurn"
                         val localHex = toHex(hdr, 0x18, 8)
-                        if (lastSubmittedTurnKey != turnKey) {
-                            lastSubmittedTurnKey = turnKey
+                        if (turnWaitKey != turnKey) {
+                            turnWaitKey = turnKey
                             turnWaitMark = TimeSource.Monotonic.markNow()
+                        }
+                        if (cur.phase != OnlineBattlePhase.WAITING_TURN || cur.turnNumber != turnNumber || cur.subTurn != subTurn) {
                             state = cur.copy(
                                 phase = OnlineBattlePhase.WAITING_TURN,
                                 turnNumber = turnNumber,
                                 subTurn = subTurn,
                                 statusText = "Turn $turnNumber: Waiting for ${cur.opponentName}...",
                             )
+                        }
+                        if (lastSubmittedTurnKey != turnKey) {
                             val res = withContext(Dispatchers.IO) {
                                 runCatching {
                                     OnlineHubClient.battleSessionAction(
@@ -255,7 +262,8 @@ object OnlineBattleBridge {
                                     )
                                 }.getOrNull()
                             }
-                            if (res != null) {
+                            if (res != null && res.ok) {
+                                lastSubmittedTurnKey = turnKey
                                 if (res.status == "CANCELLED") {
                                     itemUse.writeOnlineRamSuspend(PFB_MAILBOX_ADDR + 0x05, byteArrayOf(PFB_STATE_FORFEIT_WIN.toByte()))
                                     return
@@ -349,6 +357,7 @@ object OnlineBattleBridge {
         activeSession = null
         mailboxWrittenForChallenge = 0
         lastSubmittedTurnKey = ""
+        turnWaitKey = ""
     }
 
     fun dismiss() {
@@ -356,6 +365,7 @@ object OnlineBattleBridge {
         activeSession = null
         mailboxWrittenForChallenge = 0
         lastSubmittedTurnKey = ""
+        turnWaitKey = ""
     }
 
     private suspend fun pollCancellationIfDue(
@@ -509,8 +519,11 @@ object OnlineBattleBridge {
 fun OnlineBattleBridgeEffect(snapshot: SnapshotView, itemUse: ItemUse?) {
     val active = snapshot.hasData && snapshot.game.isDsGame && itemUse != null && itemUse.canOnlineBattle()
     val phase = OnlineBattleBridge.state.phase
-    LaunchedEffect(active, phase) {
-        if (!active || itemUse == null) return@LaunchedEffect
+    val running = phase != OnlineBattlePhase.IDLE &&
+        phase != OnlineBattlePhase.FINISHED &&
+        phase != OnlineBattlePhase.ERROR
+    LaunchedEffect(active, running) {
+        if (!active || !running || itemUse == null) return@LaunchedEffect
         while (OnlineBattleBridge.state.phase != OnlineBattlePhase.IDLE &&
             OnlineBattleBridge.state.phase != OnlineBattlePhase.FINISHED &&
             OnlineBattleBridge.state.phase != OnlineBattlePhase.ERROR

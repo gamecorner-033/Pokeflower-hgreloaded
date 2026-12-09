@@ -5287,6 +5287,7 @@ class PokeDaisyActivity : Activity(), GameSettingsScope {
     @androidx.compose.runtime.Composable
     private fun FieldHudContent() {
         val snap by telemetry.snapshot.collectAsState()
+        com.pokedaisy.app.companion.OnlineBattleBridgeEffect(snap, itemUse)
         val engine by hudEngine.collectAsState()
         val idle = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
         val onField by (engine?.onField ?: idle).collectAsState()
