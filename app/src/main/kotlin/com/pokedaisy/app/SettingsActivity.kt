@@ -1444,6 +1444,9 @@ class SettingsActivity : ComponentActivity() {
                 "DISCORD", null,
                 labelBadge = com.pokedaisy.app.companion.NewFeatures.badge(com.pokedaisy.app.companion.NewFeatures.DISCORD), labelIcon = { DiscordMark() },
             ) { openUrl(Discord.URL) },
+            SettingRow(
+                "HACKDEX", null, subtitle = "HeartGold Reloaded on HackDex",
+            ) { openUrl(com.pokedaisy.app.companion.ui.AppLinks.HACKDEX_URL) },
             // Something went wrong: the app's log, the device and the settings to us, for a code to paste (BugReports).
             SettingRow(
                 tk("SEND A BUG REPORT"), null, opensPage = true, subtitle = "What the app noted, so we can fix what went wrong",

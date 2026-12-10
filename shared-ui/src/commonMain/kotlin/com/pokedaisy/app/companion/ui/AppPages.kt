@@ -312,6 +312,8 @@ fun AppPageTitle(title: String, m: GbaTextMetrics, onBack: (() -> Unit)? = null,
 object AppLinks {
     /** The project's home (the source and every release are there since GitHub's went, 2026-11-26). */
     const val SITE_URL = "https://pokedaisy.com"
+    /** HeartGold Reloaded HackDex listing. */
+    const val HACKDEX_URL = "https://www.hackdex.app/hack/hg-reloaded"
 }
 
 /**
@@ -346,7 +348,9 @@ fun AppAboutBar(version: String, m: GbaTextMetrics, onOpenUrl: (String) -> Unit)
             "${footerVersion(version)}  ·  @lidor30",
             OptionColors.label, OptionColors.labelShadow, small, modifier = Modifier.weight(1f),
         )
-        FooterLink("Discord", m, small, Modifier.padding(start = u * 6), icon = { DiscordMark() }) { onOpenUrl(Discord.URL) }
+        FooterLink("HackDex", m, small, Modifier.padding(start = u * 6), icon = { SiteDaisy() }) { onOpenUrl(AppLinks.HACKDEX_URL) }
+        GbaText("  ·  ", OptionColors.label, OptionColors.labelShadow, small)
+        FooterLink("Discord", m, small, icon = { DiscordMark() }) { onOpenUrl(Discord.URL) }
         GbaText("  ·  ", OptionColors.label, OptionColors.labelShadow, small)
         FooterLink("pokedaisy.com", m, small, icon = { SiteDaisy() }) { onOpenUrl(AppLinks.SITE_URL) }
     }
@@ -364,7 +368,9 @@ fun AppAboutFooter(version: String, m: GbaTextMetrics, onOpenUrl: (String) -> Un
                 "${footerVersion(version)}  ·  @lidor30",
                 OptionColors.label, OptionColors.labelShadow, small, modifier = Modifier.weight(1f),
             )
-            FooterLink("Discord", m, small, Modifier.padding(start = m.u * 6), icon = { DiscordMark() }) { onOpenUrl(Discord.URL) }
+            FooterLink("HackDex", m, small, Modifier.padding(start = m.u * 6), icon = { SiteDaisy() }) { onOpenUrl(AppLinks.HACKDEX_URL) }
+            GbaText("  ·  ", OptionColors.label, OptionColors.labelShadow, small)
+            FooterLink("Discord", m, small, icon = { DiscordMark() }) { onOpenUrl(Discord.URL) }
             GbaText("  ·  ", OptionColors.label, OptionColors.labelShadow, small)
             FooterLink("pokedaisy.com", m, small, icon = { SiteDaisy() }) { onOpenUrl(AppLinks.SITE_URL) }
         }

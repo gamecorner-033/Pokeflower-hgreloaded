@@ -146,6 +146,7 @@ val SETTING_KEYWORDS: Map<String, String> = mapOf(
     "HELP" to "manual docs documentation guide how to faq instructions",
     "SEND A BUG REPORT" to "bug report log logs logcat diagnostics problem issue crash freeze white screen black screen send support code",
     "DISCORD" to "discord server community chat support help contact report bug feedback ideas suggestions developers dev",
+    "HACKDEX" to "hackdex hgreloaded heartgold reloaded romhack rom hack patch download updates",
     "FF" to "fast forward turbo speed up",
     "DUAL-SCREEN LAUNCHER" to "frontend launcher two screens dual screen media game list swap",
     "FF SPEED" to "fast forward speed rate cap multiplier turbo",
@@ -493,14 +494,41 @@ fun GroupedRows(
         // A tab tapped: its group's first row takes the cursor (the D-pad's focus), and the next D-pad press stays on it
         // rather than moving past it (the user's call: as a tab switch starts on the page's first item elsewhere).
         val jump = remember(rows.size) { RowJump(rows.size) }
+        fun tabOf(g: Int) = rows[g].label.let { SETTINGS_TABS[it] ?: it }
+        val tabs = groups.filterIndexed { i, g -> i == 0 || tabOf(groups[i - 1]) != tabOf(g) }
+        val tabRequesters = remember(tabs.size) { List(tabs.size) { androidx.compose.ui.focus.FocusRequester() } }
+        val railScope = androidx.compose.runtime.rememberCoroutineScope()
         androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
-            GroupTabs(rows, groups, tops, scroll, list, follow, m, outside = railed, height = railHeight) { g ->
+            GroupTabs(
+                rows, groups, tops, scroll, list, follow, m, outside = railed, height = railHeight,
+                tabRequesters = tabRequesters,
+                onEnterList = { tabIdx ->
+                    val g = tabs.getOrNull(tabIdx) ?: return@GroupTabs
+                    val first = (g + 1 until rows.size).firstOrNull { !rows[it].header } ?: return@GroupTabs
+                    railScope.launch {
+                        if (list != null) list.scrollToItem(g)
+                        else tops[g]?.let { scroll.scrollTo(it.coerceAtMost(scroll.maxValue)) }
+                        androidx.compose.runtime.withFrameNanos { }
+                        runCatching { jump.requesters[first].requestFocus() }
+                    }
+                },
+            ) { g ->
                 // The group's first row takes the next D-pad press (the user's call: not GAMES, or wherever it was).
                 val first = (g + 1 until rows.size).firstOrNull { !rows[it].header } ?: return@GroupTabs
                 FocusJump.target = jump.requesters[first]
             }
             androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxSize()) {
-                Card { GroupedRowsList(rows, m, cursor, onClick, scroll, list, labelWeight, reveal, onRevealed, firstRowFocus, focused, tops.takeIf { list == null }, footer, jump) }
+                Card {
+                    GroupedRowsList(
+                        rows, m, cursor, onClick, scroll, list, labelWeight, reveal, onRevealed,
+                        firstRowFocus, focused, tops.takeIf { list == null }, footer, jump,
+                        onLeftToRail = { rowIdx ->
+                            val g = tabs.lastOrNull { it <= rowIdx } ?: tabs.firstOrNull() ?: return@GroupedRowsList
+                            val ti = tabs.indexOf(g).coerceAtLeast(0)
+                            if (ti < tabRequesters.size) runCatching { tabRequesters[ti].requestFocus() }
+                        },
+                    )
+                }
             }
         }
     }
@@ -524,7 +552,7 @@ fun RailedWindow(m: GbaTextMetrics, modifier: Modifier, rail: Boolean, content: 
 
 /** [GroupedRows]' tabs need this many groups, and a window this wide (and wider than tall). */
 private const val MIN_GROUP_TABS = 3
-private val GROUP_TABS_MIN_WIDTH = 400.dp
+private val GROUP_TABS_MIN_WIDTH = 300.dp
 
 /**
  * [GroupedRows]' group tabs: the group titles down the window's left edge, the one the list is showing lit like a
@@ -546,6 +574,10 @@ private fun GroupTabs(
     outside: Boolean = false,
     /** The rail's height: beside the window, the tabs share it out. */
     height: androidx.compose.ui.unit.Dp? = null,
+    /** Focus requesters for each tab so D-pad LEFT from a setting row lands on its category. */
+    tabRequesters: List<androidx.compose.ui.focus.FocusRequester> = emptyList(),
+    /** D-pad RIGHT or A on a category tab moves focus into that category's settings list. */
+    onEnterList: ((Int) -> Unit)? = null,
     /** A tab was picked (tapped, or L / R): its group title's index. */
     onPicked: (Int) -> Unit = {},
 ) {
@@ -604,7 +636,10 @@ private fun GroupTabs(
         holder.step = step
         onDispose { if (holder.step === step) holder.step = null }
     }
-    TabRail(tabs.map { tr(tabOf(it)) }, tabs.indexOf(currentTab), m, outside, height.takeIf { outside }) { pick(it) }
+    TabRail(
+        tabs.map { tr(tabOf(it)) }, tabs.indexOf(currentTab), m, outside, height.takeIf { outside },
+        focusable = true, requesters = tabRequesters, onEnterList = onEnterList,
+    ) { pick(it) }
 }
 
 /**
@@ -646,6 +681,10 @@ fun TabRail(
     focusable: Boolean = false,
     /** The tabs' text size against a GBA pixel. */
     textScale: Float = 1f,
+    /** Optional per-tab focus requesters for jumping back from the settings list. */
+    requesters: List<androidx.compose.ui.focus.FocusRequester> = emptyList(),
+    /** Called when D-pad RIGHT or A is pressed on a focused tab to enter its settings. */
+    onEnterList: ((Int) -> Unit)? = null,
     onSelect: (Int) -> Unit,
 ) { KeepCaps {
     val small = rememberGbaTextMetrics(textScale)
@@ -678,9 +717,27 @@ fun TabRail(
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap),
     ) {
         labels.forEachIndexed { i, label ->
-            if (folder && modernView) ModernGroupTab(label, i == selected, small, tabMin, focusable) { onSelect(i) }
-            else if (folder) FolderTab(label, i == selected, small, tabMin, focusable) { onSelect(i) }
-            else GroupTab(label, i == selected, small, tabMin) { onSelect(i) }
+            val tabMod = Modifier
+                .then(if (i < requesters.size) Modifier.focusRequester(requesters[i]) else Modifier)
+                .then(
+                    if (focusable && onEnterList != null) Modifier.onPreviewKeyEvent { e ->
+                        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            androidx.compose.ui.input.key.Key.DirectionRight,
+                            androidx.compose.ui.input.key.Key.Enter,
+                            androidx.compose.ui.input.key.Key.NumPadEnter,
+                            androidx.compose.ui.input.key.Key.DirectionCenter,
+                            androidx.compose.ui.input.key.Key.ButtonA -> {
+                                onEnterList(i)
+                                true
+                            }
+                            else -> false
+                        }
+                    } else Modifier,
+                )
+            if (folder && modernView) ModernGroupTab(label, i == selected, small, tabMin, focusable, tabMod) { onSelect(i) }
+            else if (folder) FolderTab(label, i == selected, small, tabMin, focusable, tabMod) { onSelect(i) }
+            else GroupTab(label, i == selected, small, tabMin, focusable, tabMod) { onSelect(i) }
         }
     }
 }}
@@ -703,10 +760,11 @@ fun PageHint(text: String, m: GbaTextMetrics, small: GbaTextMetrics) {
  */
 @Composable
 private fun FolderTab(
-    label: String, selected: Boolean, m: GbaTextMetrics, minHeight: androidx.compose.ui.unit.Dp, focusable: Boolean, onClick: () -> Unit,
+    label: String, selected: Boolean, m: GbaTextMetrics, minHeight: androidx.compose.ui.unit.Dp, focusable: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
 ) { KeepCaps {
     val u = m.u
-    val style = OptionColors.style ?: return@KeepCaps GroupTab(label, selected, m, minHeight, onClick)
+    val style = OptionColors.style ?: return@KeepCaps GroupTab(label, selected, m, minHeight, focusable, modifier, onClick)
     val layers = OptionColors.listLayers
     val frame = layers.sumOf { it.second }
     // The open tab solid in the header's colour (the user's call, 2026-11-19), the others the section bands' lighter one.
@@ -716,9 +774,10 @@ private fun FolderTab(
     LaunchedEffect(focused) { if (focused && !selected) onClick() }
     androidx.compose.foundation.layout.Box(
         contentAlignment = androidx.compose.ui.Alignment.CenterStart,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
+            .gbaFocusRing(focused, androidx.compose.foundation.shape.RoundedCornerShape(topStart = u * 3, bottomStart = u * 3))
             .drawBehind {
                 val px = u.toPx()
                 val reach = if (selected) frame * px else 0f
@@ -749,7 +808,8 @@ private fun FolderTab(
  * with blue words, the others a pale blue with the list's. */
 @Composable
 private fun ModernGroupTab(
-    label: String, selected: Boolean, m: GbaTextMetrics, minHeight: androidx.compose.ui.unit.Dp, focusable: Boolean, onClick: () -> Unit,
+    label: String, selected: Boolean, m: GbaTextMetrics, minHeight: androidx.compose.ui.unit.Dp, focusable: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
     val u = m.u
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -761,7 +821,7 @@ private fun ModernGroupTab(
     val solid = OptionColors.headerFill
     androidx.compose.foundation.layout.Box(
         contentAlignment = androidx.compose.ui.Alignment.CenterStart,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
             .gbaFocusRing(focused, androidx.compose.foundation.shape.RoundedCornerShape(topStart = u * 6, bottomStart = u * 6))
@@ -783,20 +843,26 @@ private fun GroupTab(
     label: String, selected: Boolean, m: GbaTextMetrics,
     /** At least this tall ([TabRail]'s fill): taller than its label needs where the rail has room. */
     minHeight: androidx.compose.ui.unit.Dp = 0.dp,
+    focusable: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val u = m.u
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused && !selected && focusable) onClick() }
     androidx.compose.foundation.layout.Box(
         contentAlignment = androidx.compose.ui.Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
+            .gbaFocusRing(focused, androidx.compose.foundation.shape.RoundedCornerShape(u * 3))
             .drawBehind {
                 val px = u.toPx()
                 drawLayeredBox(OptionColors.chipLayers.inPx(px), if (selected) OptionColors.tabSelectedFill else OptionColors.tabIdleFill, radius = 3 * px, twoTone = true)
             }
-            .focusProperties { canFocus = false }
-            .soundClickable(onClick = onClick)
+            .focusProperties { canFocus = focusable }
+            .soundClickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = u * 6, vertical = u * 4),
     ) {
         GbaText(
@@ -826,6 +892,7 @@ private fun GroupedRowsList(
     tops: MutableMap<Int, Int>?,
     footer: @Composable () -> Unit,
     jump: RowJump? = null,
+    onLeftToRail: ((Int) -> Unit)? = null,
 ) {
     val firstRow = rows.indexOfFirst { !it.header }
     // A game font is set larger to match Pixel Operator's letters (Gen 1's 7px capitals): its line is taller for the same
@@ -854,7 +921,17 @@ private fun GroupedRowsList(
                     .then(if (i == firstRow && firstRowFocus != null) Modifier.focusRequester(firstRowFocus) else Modifier)
                     // The companion's window: the D-pad starts on the cursor row.
                     .focusStart(i == cursor)
-                    .then(if (jump != null && i < jump.requesters.size) Modifier.focusRequester(jump.requesters[i]) else Modifier),
+                    .then(if (jump != null && i < jump.requesters.size) Modifier.focusRequester(jump.requesters[i]) else Modifier)
+                    .then(
+                        if (onLeftToRail != null && row.slider == null) Modifier.onPreviewKeyEvent { e ->
+                            if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                e.key == androidx.compose.ui.input.key.Key.DirectionLeft
+                            ) {
+                                onLeftToRail(i)
+                                true
+                            } else false
+                        } else Modifier,
+                    ),
                 // A one-line row's letters sit low in their line (room above the capitals, none under): a little more
                 // under them, so the space below matches the space above.
                 height = heightOf(row),

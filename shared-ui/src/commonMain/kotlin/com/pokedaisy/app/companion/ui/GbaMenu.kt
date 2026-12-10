@@ -90,6 +90,7 @@ import androidx.compose.foundation.focusGroup
 import com.pokedaisy.app.companion.ui.theme.pixelFontFamily
 import com.pokedaisy.app.companion.ui.theme.rememberGameBackground
 import kotlin.math.max
+import kotlinx.coroutines.launch
 
 /**
  * FireRed's OPTION screen, sampled 1:1 from the game (headless mGBA): a white
@@ -1144,7 +1145,7 @@ fun <T> OptionSelector(
     // The options a step smaller than the title, in rows at least a little taller than a line needs, the window at least
     // this wide (the user's call: the pick-lists read big and cramped).
     val smallOm = rememberGbaTextMetrics(1f)
-    OptionOverlay(onDismiss, Modifier.widthIn(min = 360.dp, max = 480.dp)) {
+    OptionOverlay(onDismiss, Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
         BoxWithConstraints {
             // Fit every option + CANCEL on screen when there's room (title
             // window, gap and list frame take ~40u, a note about two lines), else scroll.
@@ -1158,33 +1159,54 @@ fun <T> OptionSelector(
             // The D-pad's row (index, options.size = CANCEL): while it's on another one, the current choice keeps
             // its marker but not the white, so one row is lit.
             var focusedRow by remember { mutableStateOf(-1) }
+            val listScroll = rememberScrollState()
+            val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { rowHeight.roundToPx() }
+            androidx.compose.runtime.LaunchedEffect(cursor) {
+                if (cursor != null && listScroll.maxValue > 0) {
+                    val target = (cursor * rowHeightPx - rowHeightPx).coerceIn(0, listScroll.maxValue)
+                    listScroll.animateScrollTo(target)
+                }
+            }
             Column {
                 OptionTitleWindow(title, m, onBack = onDismiss)
                 Spacer(Modifier.height(u * 4))
                 OptionListWindow(m, Modifier.fillMaxWidth()) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        note?.let {
-                            GbaText(
-                                tr(it), OptionColors.muted, OptionColors.mutedShadow, subtitleMetrics(m), maxLines = Int.MAX_VALUE,
-                                modifier = Modifier.padding(horizontal = u * 8, vertical = u * 4),
+                    Column {
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(listScroll)) {
+                            note?.let {
+                                GbaText(
+                                    tr(it), OptionColors.muted, OptionColors.mutedShadow, subtitleMetrics(m), maxLines = Int.MAX_VALUE,
+                                    modifier = Modifier.padding(horizontal = u * 8, vertical = u * 4),
+                                )
+                            }
+                            options.forEachIndexed { i, opt ->
+                                val on = opt == selected
+                                OptionLine(
+                                    label(opt), null,
+                                    selected = if (cursor != null) cursor == i else on && (focusedRow < 0 || focusedRow == i), om, marker = on,
+                                    height = if (subtitle(opt) != null) rowHeight + subtitleMetrics(om).lineHeight else rowHeight,
+                                    labelWeight = 0.85f, divider = true, labelBadge = badge(opt), stripe = i % 2 == 1,
+                                    enabled = enabled(opt), subtitle = subtitle(opt), labelFont = labelFont(opt),
+                                    labelIcon = labelIcon(opt),
+                                    onFocus = { focusedRow = i },
+                                ) { onPick(opt) }
+                            }
+                            OptionLine(
+                                tk("CANCEL"), null, selected = cursor == options.size, om, height = rowHeight,
+                                onFocus = { focusedRow = options.size }, onClick = onDismiss,
                             )
                         }
-                        options.forEachIndexed { i, opt ->
-                            val on = opt == selected
-                            OptionLine(
-                                label(opt), null,
-                                selected = if (cursor != null) cursor == i else on && (focusedRow < 0 || focusedRow == i), om, marker = on,
-                                height = if (subtitle(opt) != null) rowHeight + subtitleMetrics(om).lineHeight else rowHeight,
-                                labelWeight = 0.85f, divider = true, labelBadge = badge(opt), stripe = i % 2 == 1,
-                                enabled = enabled(opt), subtitle = subtitle(opt), labelFont = labelFont(opt),
-                                labelIcon = labelIcon(opt),
-                                onFocus = { focusedRow = i },
-                            ) { onPick(opt) }
+                        if (listScroll.maxValue > 0) {
+                            val hint = when {
+                                listScroll.canScrollForward && listScroll.canScrollBackward -> "▲ / ▼"
+                                listScroll.canScrollForward -> "▼"
+                                else -> "▲"
+                            }
+                            GbaText(
+                                hint, OptionColors.muted, OptionColors.mutedShadow, subtitleMetrics(m),
+                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = u * 2),
+                            )
                         }
-                        OptionLine(
-                            tk("CANCEL"), null, selected = cursor == options.size, om, height = rowHeight,
-                            onFocus = { focusedRow = options.size }, onClick = onDismiss,
-                        )
                     }
                 }
             }
@@ -1210,18 +1232,49 @@ fun OptionConfirm(
     /** Drawn at the title's right end (a countdown). */
     trailing: String? = null,
 ) {
-    OptionOverlay(onDismiss, Modifier.widthIn(max = 480.dp)) {
-        Column {
+    OptionOverlay(onDismiss, Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
+        val msgScroll = rememberScrollState()
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val scrollStepPx = with(androidx.compose.ui.platform.LocalDensity.current) { (m.lineHeight * 3).roundToPx() }
+        Column(
+            Modifier.onPreviewKeyEvent { e ->
+                if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || msgScroll.maxValue <= 0) {
+                    return@onPreviewKeyEvent false
+                }
+                when (e.key) {
+                    androidx.compose.ui.input.key.Key.DirectionUp -> {
+                        scope.launch { msgScroll.animateScrollTo((msgScroll.value - scrollStepPx).coerceAtLeast(0)) }
+                        true
+                    }
+                    androidx.compose.ui.input.key.Key.DirectionDown -> {
+                        scope.launch { msgScroll.animateScrollTo((msgScroll.value + scrollStepPx).coerceAtMost(msgScroll.maxValue)) }
+                        true
+                    }
+                    else -> false
+                }
+            },
+        ) {
             OptionTitleWindow(title, m, trailing = trailing)
             Spacer(Modifier.height(m.u * 4))
             OptionListWindow(m, Modifier.fillMaxWidth()) {
                 Column {
-                    // A long message on a small screen scrolls; the buttons stay below it, on screen.
+                    // A long message on a small screen scrolls via touch or D-pad UP/DOWN; the buttons stay below it.
                     GbaText(
                         message, OptionColors.label, OptionColors.labelShadow, m, maxLines = Int.MAX_VALUE,
-                        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        modifier = Modifier.weight(1f, fill = false).verticalScroll(msgScroll)
                             .padding(horizontal = m.u * 8, vertical = m.u * 4),
                     )
+                    if (msgScroll.maxValue > 0) {
+                        val hint = when {
+                            msgScroll.canScrollForward && msgScroll.canScrollBackward -> "▲ / ▼"
+                            msgScroll.canScrollForward -> "▼"
+                            else -> "▲"
+                        }
+                        GbaText(
+                            hint, OptionColors.muted, OptionColors.mutedShadow, subtitleMetrics(m),
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = m.u * 2),
+                        )
+                    }
                     // Side by side, each a framed button.
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(m.u * 4),
