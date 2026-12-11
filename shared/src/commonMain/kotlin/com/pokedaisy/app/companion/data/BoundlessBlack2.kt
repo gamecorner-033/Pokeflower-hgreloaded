@@ -117,7 +117,9 @@ object BoundlessBlack2 {
         val sized = (kitBuilds + BUILDS).filter { it.arm9Size == size }.ifEmpty { return null }
         val arm9 = read(SIG_ARM9_OFFSET, size.toInt())?.takeIf { it.size == size.toInt() } ?: return null
         val crc = crc32(arm9)
-        return sized.firstOrNull { it.arm9Crc == crc }
+        // Exact CRC32 match first; if a data/minor patch (e.g. v1.0.10) kept the exact same ARM9 size
+        // (tables unshifted), fall back cleanly to the latest matching-size build.
+        return sized.firstOrNull { it.arm9Crc == crc } ?: sized.lastOrNull()
     }
 
     /** Whether [read] is Boundless Black 2 at all, any build: its game code and title. One that isn't one of [BUILDS]
