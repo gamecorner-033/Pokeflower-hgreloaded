@@ -75,7 +75,7 @@ private enum class OnlineSubTab(val label: String) {
 }
 
 private val STATUS_OPTIONS = listOf("ONLINE", "LFB", "LFT")
-private val LEADERBOARD_SORTS = listOf("badges" to "BADGES", "wins" to "WINS", "dex" to "DEX", "playtime" to "TIME", "trades" to "TRADES")
+private val LEADERBOARD_SORTS = listOf("badges" to "BADGE", "wins" to "WINS", "dex" to "DEX", "playtime" to "TIME", "trades" to "TRD")
 private val QUICK_CHATS = listOf("LF Battle!", "LF Trade!", "GG!", "Check GTS!")
 
 /**
@@ -1301,91 +1301,97 @@ private fun LeaderboardPane(
 ) {
     val u = m.u
     OptionListWindow(m, modifier) {
-        Column(Modifier.fillMaxSize().padding(u * 4)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
-                listOf(
-                    HubGameId.HGRELOADED to "HG RELOADED",
-                    HubGameId.BOUNDLESS_BLACK2 to "BOUNDLESS B2",
-                    "all" to "ALL",
-                ).forEach { (gKey, gLabel) ->
-                    OptionButton(
-                        label = gLabel,
-                        m = small,
-                        emphasis = gameFilter == gKey,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onGameFilter(gKey) },
-                    )
+        LazyColumn(
+            Modifier.fillMaxSize().padding(u * 3),
+            verticalArrangement = Arrangement.spacedBy(u * 2),
+        ) {
+            item(key = "game_tabs") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
+                    listOf(
+                        HubGameId.HGRELOADED to "HGRL",
+                        HubGameId.BOUNDLESS_BLACK2 to "BB2",
+                        "all" to "ALL",
+                    ).forEach { (gKey, gLabel) ->
+                        OptionButton(
+                            label = gLabel,
+                            m = small,
+                            emphasis = gameFilter == gKey,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onGameFilter(gKey) },
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(u * 2))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
-                LEADERBOARD_SORTS.forEach { (key, label) ->
-                    OptionButton(
-                        label = label,
-                        m = small,
-                        emphasis = sort == key,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSort(key) },
-                    )
+            item(key = "sort_tabs") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) {
+                    LEADERBOARD_SORTS.forEach { (key, label) ->
+                        OptionButton(
+                            label = label,
+                            m = small,
+                            emphasis = sort == key,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSort(key) },
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(u * 2))
-            GbaText(
-                if (loading) "LOADING LEADERBOARD..." else "TAP A TRAINER TO VIEW BADGES, GYM TEAMS & LINKED TRAINERS",
-                OptionColors.muted,
-                OptionColors.mutedShadow,
-                small,
-            )
-            Spacer(Modifier.height(u * 2))
-
+            item(key = "hint") {
+                GbaText(
+                    if (loading) "LOADING LEADERBOARD..." else "TAP A TRAINER FOR CARD & GYM TEAMS",
+                    OptionColors.muted,
+                    OptionColors.mutedShadow,
+                    small,
+                    maxLines = 1,
+                )
+            }
             if (entries.isEmpty() && !loading) {
-                GbaText("No trainers ranked yet. Sync your save to claim #1!", OptionColors.muted, OptionColors.mutedShadow, small, Modifier.padding(u * 4))
+                item(key = "empty") {
+                    GbaText("No trainers ranked yet. Sync your save to claim #1!", OptionColors.muted, OptionColors.mutedShadow, small, Modifier.padding(u * 4))
+                }
             } else {
-                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                    items(entries, key = { it.playerId }) { e ->
-                        val isMe = e.playerId == myPlayerId
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .focusRow(selected = isMe)
-                                .soundClickable { onOpenProfile(e.playerId) }
-                                .menuFocusAction(true) { onOpenProfile(e.playerId) }
-                                .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
-                                .padding(vertical = u * 3, horizontal = u * 2),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            GbaText("#${e.rank}", OptionColors.value, OptionColors.valueShadow, m, Modifier.width(u * 28))
-                            if (e.online) {
-                                Box(Modifier.size(u * 4).clip(CircleShape).background(Color(0xFF38C858)))
-                                Spacer(Modifier.width(u * 2))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                val gTag = if (gameFilter == "all") " [${HubGameId.shortTag(e.gameId)}]" else ""
-                                GbaText(
-                                    "${e.trainerName}$gTag${if (isMe) " (YOU)" else ""}",
-                                    OptionColors.label,
-                                    OptionColors.labelShadow,
-                                    small,
-                                )
-                                val hours = e.playMinutes / 60
-                                val mins = e.playMinutes % 60
-                                GbaText(
-                                    "Badges ${e.badgeCount}/16 · ${e.battleWins}W-${e.battleLosses}L · Dex ${e.pokedexCaught} · ${hours}h${mins}m",
-                                    OptionColors.muted,
-                                    OptionColors.mutedShadow,
-                                    small,
-                                    maxLines = 1,
-                                )
-                            }
-                            val metric = when (sort) {
-                                "wins" -> "${e.battleWins}W"
-                                "dex" -> "${e.pokedexCaught}"
-                                "playtime" -> "${e.playMinutes / 60}h"
-                                "trades" -> "${e.tradesCompleted}"
-                                else -> "${e.badgeCount}/16"
-                            }
-                            GbaText(metric, OptionColors.value, OptionColors.valueShadow, small)
+                items(entries, key = { it.playerId }) { e ->
+                    val isMe = e.playerId == myPlayerId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRow(selected = isMe)
+                            .soundClickable { onOpenProfile(e.playerId) }
+                            .menuFocusAction(true) { onOpenProfile(e.playerId) }
+                            .drawBehind { drawRowDivider(OptionColors.divider, u.toPx(), 2 * u.toPx()) }
+                            .padding(vertical = u * 3, horizontal = u * 2),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GbaText("#${e.rank}", OptionColors.value, OptionColors.valueShadow, m, Modifier.width(u * 28))
+                        if (e.online) {
+                            Box(Modifier.size(u * 4).clip(CircleShape).background(Color(0xFF38C858)))
+                            Spacer(Modifier.width(u * 2))
                         }
+                        Column(Modifier.weight(1f)) {
+                            val gTag = if (gameFilter == "all") " [${HubGameId.shortTag(e.gameId)}]" else ""
+                            GbaText(
+                                "${e.trainerName}$gTag${if (isMe) " (YOU)" else ""}",
+                                OptionColors.label,
+                                OptionColors.labelShadow,
+                                small,
+                            )
+                            val hours = e.playMinutes / 60
+                            val mins = e.playMinutes % 60
+                            GbaText(
+                                "Badges ${e.badgeCount}/16 · ${e.battleWins}W-${e.battleLosses}L · Dex ${e.pokedexCaught} · ${hours}h${mins}m",
+                                OptionColors.muted,
+                                OptionColors.mutedShadow,
+                                small,
+                                maxLines = 1,
+                            )
+                        }
+                        val metric = when (sort) {
+                            "wins" -> "${e.battleWins}W"
+                            "dex" -> "${e.pokedexCaught}"
+                            "playtime" -> "${e.playMinutes / 60}h"
+                            "trades" -> "${e.tradesCompleted}"
+                            else -> "${e.badgeCount}/16"
+                        }
+                        GbaText(metric, OptionColors.value, OptionColors.valueShadow, small)
                     }
                 }
             }

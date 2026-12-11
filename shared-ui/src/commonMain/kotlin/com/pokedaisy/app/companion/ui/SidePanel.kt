@@ -71,16 +71,23 @@ private const val THOR_BOTTOM_HEIGHT_DP = 1080f / 2.625f
 /** A bit over the Thor's 472 dp, so half a 1080p screen lands below 2.0 (whole-pixel text steps down). */
 private const val SIDE_PANEL_MIN_WIDTH_DP = 500f
 
+/** User-selectable companion overlay size mode: 0 = Normal, 1 = Wide (96%x95%), 2 = Full (100%x100% compact). */
+object CompanionWindowScale {
+    var mode by mutableIntStateOf(0)
+    fun cycle() { mode = (mode + 1) % 3 }
+}
+
 /** [content] (the companion) at [sidePanelDensity] for the space it's given. */
 @Composable
 fun SidePanelCompanion(compactText: Boolean = false, content: @Composable () -> Unit) {
     BoxWithConstraints {
         val outer = LocalDensity.current
-        val d = sidePanelDensity(constraints.maxWidth, constraints.maxHeight)
+        val base = sidePanelDensity(constraints.maxWidth, constraints.maxHeight)
+        val d = if (CompanionWindowScale.mode == 2) (base * 0.85f).coerceAtLeast(1f) else base
         CompositionLocalProvider(
             LocalDensity provides Density(d, outer.fontScale),
-            // A big screen ([compactText]): the main text a step smaller ([LocalTextStep]).
-            LocalTextStep provides if (compactText) -1 else 0,
+            // A big screen ([compactText]) or Full-compact mode: main text a step smaller ([LocalTextStep]).
+            LocalTextStep provides if (compactText || CompanionWindowScale.mode == 2) -1 else 0,
         ) { content() }
     }
 }
@@ -100,11 +107,17 @@ const val COMPACT_TEXT_INCHES = 2.5f
  * in it stay about a handheld's size, not most of a 10" screen). Width x height, px.
  */
 fun companionWindowSize(widthPx: Int, heightPx: Int, density: Float): Pair<Int, Int> {
-    val h = min((heightPx * WINDOW_HEIGHT).roundToInt(), overlayMaxHeight(density))
-    // Wider on a wider screen (16:9 comes out ~1.39:1), never narrower than the Thor's bottom screen.
-    val aspect = (widthPx.toFloat() / heightPx * WIDE_SHARE).coerceIn(THOR_BOTTOM_ASPECT, MAX_WINDOW_ASPECT)
-    val w = min((widthPx * WINDOW_MAX_WIDTH).roundToInt(), (h * aspect).roundToInt())
-    return w to h
+    return when (CompanionWindowScale.mode) {
+        1 -> (widthPx * 0.96f).roundToInt() to (heightPx * 0.95f).roundToInt()
+        2 -> widthPx to heightPx
+        else -> {
+            val h = min((heightPx * WINDOW_HEIGHT).roundToInt(), overlayMaxHeight(density))
+            // Wider on a wider screen (16:9 comes out ~1.39:1), never narrower than the Thor's bottom screen.
+            val aspect = (widthPx.toFloat() / heightPx * WIDE_SHARE).coerceIn(THOR_BOTTOM_ASPECT, MAX_WINDOW_ASPECT)
+            val w = min((widthPx * WINDOW_MAX_WIDTH).roundToInt(), (h * aspect).roundToInt())
+            w to h
+        }
+    }
 }
 
 /**
@@ -235,7 +248,16 @@ fun SidePanelHost(
                 ) {
                     WindowFrame(window && !fullScreen, Modifier.onFocusChanged { hasFocus = it.hasFocus }) { SidePanelCompanion(compactText, content) }
                     if (window && (roomBeside && !fullScreen || topClose.takers == 0)) {
-                        WindowCloseButton(onClose, if (fullScreen) FULL_SCREEN_CLOSE_ALPHA else 1f)
+                        val u = rememberGbaTextMetrics().u
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(u * 4),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            WindowCloseButton(onClose, if (fullScreen) FULL_SCREEN_CLOSE_ALPHA else 1f)
+                            if (!fullScreen) {
+                                WindowResizeButton(Modifier.size(u * 24))
+                            }
+                        }
                     }
                 }
             },
@@ -288,11 +310,13 @@ fun WithTopBarClose(bar: @Composable (Modifier) -> Unit) {
         onDispose { close.takers-- }
     }
     val u = rememberGbaTextMetrics().u
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        CompositionLocalProvider(LocalTopBarClose provides null) { bar(Modifier.weight(1f)) }
-        Spacer(Modifier.width(u * 3))
-        WindowCloseButton(close.onClose, modifier = Modifier.fillMaxHeight().aspectRatio(1f), shadow = false)
-    }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            CompositionLocalProvider(LocalTopBarClose provides null) { bar(Modifier.weight(1f)) }
+            Spacer(Modifier.width(u * 2))
+            WindowResizeButton(modifier = Modifier.fillMaxHeight().aspectRatio(1f))
+            Spacer(Modifier.width(u * 2))
+            WindowCloseButton(close.onClose, modifier = Modifier.fillMaxHeight().aspectRatio(1f), shadow = false)
+        }
 }
 
 /** The companion as a window ([window]): clipped to the game windows' pixel corners, their frame over its edge,
@@ -323,6 +347,29 @@ private fun WindowFrame(window: Boolean, modifier: Modifier, content: @Composabl
 /** The full-screen companion's X sits on its top right corner, over what's there (a title's battery, a party slot):
  *  see-through, so that stays readable. */
 private const val FULL_SCREEN_CLOSE_ALPHA = 0.55f
+
+/** Quick resize toggle button (`Normal` -> `Wide` -> `Full`) beside the window's close button. */
+@Composable
+internal fun WindowResizeButton(modifier: Modifier = Modifier) {
+    val m = rememberGbaTextMetrics(1f)
+    val u = m.u
+    val icon = when (CompanionWindowScale.mode) {
+        1 -> "⤢"
+        2 -> "⤡"
+        else -> "▢"
+    }
+    Box(
+        modifier
+            .drawBehind {
+                val px = u.toPx()
+                drawLayeredBox(OptionColors.chipLayers.inPx(px), OptionColors.tabIdleFill, radius = 3 * px, twoTone = true)
+            }
+            .soundClickable { CompanionWindowScale.cycle() },
+        contentAlignment = Alignment.Center,
+    ) {
+        GbaText(icon, OptionColors.label, OptionColors.labelShadow, m, maxLines = 1)
+    }
+}
 
 /** The window's X: a white framed square like the side panel's tabs, top right of the window (the DS touch window's too). */
 @Composable

@@ -150,7 +150,12 @@ private fun trainerCardStars(p: HubPlayer): Int {
  * player sprite selectors). When non-null and returning a bitmap for `(gameId, spriteId)`, [TrainerAvatarBadge]
  * renders that live player sprite automatically whenever `card.avatarSource == "AUTO"` and `spriteId >= 0`.
  */
-val LocalTrainerSpriteProvider = compositionLocalOf<(@Composable (gameId: String, spriteId: Int) -> ImageBitmap?)?> { null }
+interface TrainerSpriteProvider {
+    @Composable
+    fun bitmap(gameId: String, spriteId: Int): ImageBitmap?
+}
+
+val LocalTrainerSpriteProvider = compositionLocalOf<TrainerSpriteProvider?> { null }
 
 @Composable
 fun TrainerAvatarBadge(
@@ -165,7 +170,7 @@ fun TrainerAvatarBadge(
     val id = avatarId.uppercase()
     val spriteProvider = LocalTrainerSpriteProvider.current
     val customSprite = if (avatarSource.equals("AUTO", ignoreCase = true) && playerSpriteId >= 0 && spriteProvider != null) {
-        spriteProvider(gameId, playerSpriteId)
+        spriteProvider.bitmap(gameId, playerSpriteId)
     } else null
     Box(
         modifier

@@ -512,10 +512,10 @@ fun GroupedRows(
                         runCatching { jump.requesters[first].requestFocus() }
                     }
                 },
-            ) { g ->
-                // The group's first row takes the next D-pad press (the user's call: not GAMES, or wherever it was).
-                val first = (g + 1 until rows.size).firstOrNull { !rows[it].header } ?: return@GroupTabs
-                FocusJump.target = jump.requesters[first]
+            ) { _ ->
+                // Keep focus on the left category rail while browsing categories with UP/DOWN;
+                // pressing RIGHT or A explicitly enters the category's first setting via onEnterList.
+                FocusJump.target = null
             }
             androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxSize()) {
                 Card {
@@ -723,9 +723,11 @@ fun TabRail(
                 .then(if (i < requesters.size) Modifier.focusRequester(requesters[i]) else Modifier)
                 .then(
                     if (hasReq) Modifier.focusProperties {
+                        canFocus = true
                         up = if (i > 0) requesters[i - 1] else androidx.compose.ui.focus.FocusRequester.Cancel
                         down = if (i < requesters.lastIndex) requesters[i + 1] else androidx.compose.ui.focus.FocusRequester.Cancel
                         left = androidx.compose.ui.focus.FocusRequester.Cancel
+                        right = androidx.compose.ui.focus.FocusRequester.Cancel
                     } else Modifier,
                 )
                 .then(
@@ -819,7 +821,7 @@ private fun FolderTab(
                     drawPixelRoundRect(fill, androidx.compose.ui.geometry.Offset(inset, inset), androidx.compose.ui.geometry.Size(w - 2 * inset, size.height - 2 * inset), r.coerceAtLeast(0f), px)
                 }
             }
-            .focusProperties { canFocus = focusable }
+            .then(if (!focusable) Modifier.focusProperties { canFocus = false } else Modifier)
             .soundClickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(start = u * (frame + 4), end = u * 6, top = u * (frame + 1), bottom = u * (frame + 1)),
     ) {
@@ -852,7 +854,7 @@ private fun ModernGroupTab(
             .drawBehind {
                 drawModernFolderTab(false, OptionColors.listFill, if (selected) solid else idle, OptionColors.listLayers.first().first, u.toPx() * 6, 3.dp.toPx())
             }
-            .focusProperties { canFocus = focusable }
+            .then(if (!focusable) Modifier.focusProperties { canFocus = false } else Modifier)
             .soundClickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(start = u * 7, end = u * 6, top = u * 4, bottom = u * 4),
     ) {
@@ -885,7 +887,7 @@ private fun GroupTab(
                 val px = u.toPx()
                 drawLayeredBox(OptionColors.chipLayers.inPx(px), if (selected) OptionColors.tabSelectedFill else OptionColors.tabIdleFill, radius = 3 * px, twoTone = true)
             }
-            .focusProperties { canFocus = focusable }
+            .then(if (!focusable) Modifier.focusProperties { canFocus = false } else Modifier)
             .soundClickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = u * 6, vertical = u * 4),
     ) {
