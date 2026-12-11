@@ -669,6 +669,7 @@ val LocalGroupStep = androidx.compose.runtime.staticCompositionLocalOf<GroupStep
  * Tabs down a window's left edge, [selected] lit like the tab bar's chosen chip, a dashed rule between them and the page:
  * [GroupedRows]' group tabs, and pages split into panes (CO-OP's PAIR). [labels] are drawn as given (translated).
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun TabRail(
     labels: List<String>, selected: Int, m: GbaTextMetrics,
@@ -897,6 +898,7 @@ private fun GroupTab(
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GroupedRowsList(
     rows: List<SettingRow>,
