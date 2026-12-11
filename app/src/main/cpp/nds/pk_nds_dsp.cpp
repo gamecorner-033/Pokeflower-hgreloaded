@@ -250,7 +250,14 @@ int resample(ds::spu::Spu& spu, std::vector<s16>& in, double& pos, double rate, 
 // The game's SPU frames since the last call, resampled to d->rate a second into d->audio.
 void takeAudio()
 {
-    d->audioFrames = resample(d->nds->spu, d->in, d->pos, d->rate, d->audio.data(), (int) d->audio.size() / 2);
+    const int cap = (int) (d->audio.size() / 2);
+    const int room = cap - d->audioFrames;
+    if (room > 0) {
+        d->audioFrames += resample(d->nds->spu, d->in, d->pos, d->rate, d->audio.data() + d->audioFrames * 2, room);
+    } else {
+        // Buffer full (unread frames): overwrite with fresh audio so playback never lags behind.
+        d->audioFrames = resample(d->nds->spu, d->in, d->pos, d->rate, d->audio.data(), cap);
+    }
 }
 
 u32 mainRead32(u32 addr)

@@ -1472,7 +1472,7 @@ void DsCompanionUi::activate_setting(){
   // The GAME rows are facts (the game, the place, the money, the host): nothing to open or flip.
   if(setting>=GameTitle && setting<=GameHost)return;
   if(setting==Discord || setting==SendBugReport || setting==Help){
-    const char* url=setting==Discord?"https://discord.gg/vcmyKZZV5q":setting==SendBugReport?"https://pokedaisy.com/feedback/#bug":"https://pokedaisy.com/docs/";
+    const char* url=setting==Discord?"https://discord.gg/A7yHJXAQbS":setting==SendBugReport?"https://pokedaisy.com/feedback/#bug":"https://pokedaisy.com/docs/";
     if(!openUrlFn || !openUrlFn(url))error="Couldn't open the link";
     return;
   }

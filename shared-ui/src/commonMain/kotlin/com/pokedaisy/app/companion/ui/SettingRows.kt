@@ -717,19 +717,42 @@ fun TabRail(
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap),
     ) {
         labels.forEachIndexed { i, label ->
+            val hasReq = focusable && requesters.size == labels.size
             val tabMod = Modifier
                 .then(if (i < requesters.size) Modifier.focusRequester(requesters[i]) else Modifier)
                 .then(
-                    if (focusable && onEnterList != null) Modifier.onPreviewKeyEvent { e ->
+                    if (hasReq) Modifier.focusProperties {
+                        up = if (i > 0) requesters[i - 1] else androidx.compose.ui.focus.FocusRequester.Cancel
+                        down = if (i < requesters.lastIndex) requesters[i + 1] else androidx.compose.ui.focus.FocusRequester.Cancel
+                        left = androidx.compose.ui.focus.FocusRequester.Cancel
+                    } else Modifier,
+                )
+                .then(
+                    if (focusable && (onEnterList != null || hasReq)) Modifier.onPreviewKeyEvent { e ->
                         if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (e.key) {
+                            androidx.compose.ui.input.key.Key.DirectionUp -> {
+                                if (hasReq) {
+                                    if (i > 0) runCatching { requesters[i - 1].requestFocus() }
+                                    true
+                                } else false
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionDown -> {
+                                if (hasReq) {
+                                    if (i < requesters.lastIndex) runCatching { requesters[i + 1].requestFocus() }
+                                    true
+                                } else false
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionLeft -> hasReq
                             androidx.compose.ui.input.key.Key.DirectionRight,
                             androidx.compose.ui.input.key.Key.Enter,
                             androidx.compose.ui.input.key.Key.NumPadEnter,
                             androidx.compose.ui.input.key.Key.DirectionCenter,
                             androidx.compose.ui.input.key.Key.ButtonA -> {
-                                onEnterList(i)
-                                true
+                                if (onEnterList != null) {
+                                    onEnterList(i)
+                                    true
+                                } else false
                             }
                             else -> false
                         }
@@ -915,6 +938,12 @@ private fun GroupedRowsList(
             val track = if (tops == null) Modifier else Modifier.onGloballyPositioned { tops[i] = it.positionInParent().y.toInt() }
             GroupTitleLine(row.label, m, first = i == 0, modifier = track)
         } else {
+            val prevRow = if (onLeftToRail != null && jump != null) {
+                ((i - 1) downTo 0).firstOrNull { !rows[it].header } ?: -1
+            } else -1
+            val nextRow = if (onLeftToRail != null && jump != null) {
+                ((i + 1)..rows.lastIndex).firstOrNull { !rows[it].header } ?: -1
+            } else -1
             OptionLine(
                 row.label, row.value, selected = i == cursor, m,
                 modifier = (if (i == reveal) Modifier.revealOnce(onRevealed) else Modifier)
@@ -923,13 +952,33 @@ private fun GroupedRowsList(
                     .focusStart(i == cursor)
                     .then(if (jump != null && i < jump.requesters.size) Modifier.focusRequester(jump.requesters[i]) else Modifier)
                     .then(
-                        if (onLeftToRail != null && row.slider == null) Modifier.onPreviewKeyEvent { e ->
-                            if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                                e.key == androidx.compose.ui.input.key.Key.DirectionLeft
-                            ) {
-                                onLeftToRail(i)
-                                true
-                            } else false
+                        if (onLeftToRail != null) Modifier.focusProperties {
+                            left = androidx.compose.ui.focus.FocusRequester.Cancel
+                            right = androidx.compose.ui.focus.FocusRequester.Cancel
+                        } else Modifier,
+                    )
+                    .then(
+                        if (onLeftToRail != null) Modifier.onPreviewKeyEvent { e ->
+                            if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (e.key) {
+                                androidx.compose.ui.input.key.Key.DirectionLeft -> {
+                                    if (row.slider == null) {
+                                        onLeftToRail(i)
+                                        true
+                                    } else false
+                                }
+                                androidx.compose.ui.input.key.Key.DirectionUp -> {
+                                    if (prevRow >= 0 && jump != null && prevRow < jump.requesters.size) {
+                                        runCatching { jump.requesters[prevRow].requestFocus(); true }.getOrDefault(false)
+                                    } else false
+                                }
+                                androidx.compose.ui.input.key.Key.DirectionDown -> {
+                                    if (nextRow >= 0 && jump != null && nextRow < jump.requesters.size) {
+                                        runCatching { jump.requesters[nextRow].requestFocus(); true }.getOrDefault(false)
+                                    } else true
+                                }
+                                else -> false
+                            }
                         } else Modifier,
                     ),
                 // A one-line row's letters sit low in their line (room above the capitals, none under): a little more

@@ -537,7 +537,7 @@ fun DrawScope.drawDiscordMark(ink: Color) {
     drawOval(Color.White, o(13.4f, 10.5f), Size(3f * u, 3.4f * u))
 }
 
-/** The PokeDaisy flower: the pixel one ([LOGO_ROWS]) in RETRO, its smooth twin ([drawModernLogo]) in MODERN. */
+/** The PokeFlower emblem: the pixel one ([LOGO_ROWS]) in RETRO, its smooth twin ([drawModernLogo]) in MODERN. */
 @Composable
 fun AppLogo(modifier: Modifier = Modifier) {
     // A snowy theme (CHRISTMAS) wears the flower as a snowflake (SnowLogo.kt).
@@ -547,50 +547,80 @@ fun AppLogo(modifier: Modifier = Modifier) {
 }
 
 /**
- * The flower drawn smooth (our own, after the pixel logo): eight round petals, the top ones red and the bottom ones white,
- * split by a dark band across the middle, a yellow ring with a white button in the centre, a dark outline round it all.
+ * The PokeFlower emblem drawn smooth: five blossom petals (crimson-coral top petals transitioning to warm HeartGold
+ * amber-gold lower petals), two emerald leaves peeking out at the lower sides, and a Poké Ball medallion center with
+ * a golden button ring.
  */
 fun DrawScope.drawModernLogo() {
     val s = size.minDimension
     val c = Offset(size.width / 2f, size.height / 2f)
-    val ink = Color(0xFF26222A)
-    val red = Color(0xFFE8382C)
-    val redLow = Color(0xFFB8221A)
-    val white = Color(0xFFFFFFFF)
-    val whiteLow = Color(0xFFC9CDD8)
-    // Each petal runs from the centre out and keeps its own outline all the way in (the pixel logo's dark lines between
-    // the petals, meeting under the centre).
-    val inner = s * 0.03f
-    val petalLen = s * 0.40f
-    val petalW = s * 0.22f
-    val out = s * 0.04f
-    fun petal(angle: Float, fillTop: Color, fillLow: Color, half: Boolean? = null) {
-        rotate(angle, c) {
-            val rect = Rect(c.x + inner, c.y - petalW / 2f, c.x + inner + petalLen, c.y + petalW / 2f)
-            fun fill() = drawOval(Brush.linearGradient(listOf(fillTop, fillLow), start = rect.topLeft, end = rect.bottomRight), rect.topLeft, rect.size)
-            fill()
-            drawOval(ink, rect.topLeft, rect.size, style = androidx.compose.ui.graphics.drawscope.Stroke(out))
+    val ink = Color(0xFF231C26)
+    val crimson = Color(0xFFE8423B)
+    val coral = Color(0xFFF06A42)
+    val amber = Color(0xFFF5A742)
+    val gold = Color(0xFFF8D06B)
+    val goldLight = Color(0xFFFFEAB0)
+    val leaf = Color(0xFF4CA844)
+    val leafLight = Color(0xFF7AD054)
+    val white = Color(0xFFFFFAF0)
+    val whiteLow = Color(0xFFE0DACB)
+    val out = s * 0.042f
+
+    // Two small emerald leaves peeking out behind the lower side petals.
+    val leafLen = s * 0.34f
+    val leafW = s * 0.17f
+    for (a in listOf(22f, 158f)) {
+        rotate(a, c) {
+            val rect = Rect(c.x + s * 0.14f, c.y - leafW / 2f, c.x + s * 0.14f + leafLen, c.y + leafW / 2f)
+            drawOval(ink, Offset(rect.left - out, rect.top - out), Size(rect.width + 2 * out, rect.height + 2 * out))
+            drawOval(Brush.linearGradient(listOf(leafLight, leaf), start = rect.topLeft, end = rect.bottomRight), rect.topLeft, rect.size)
         }
     }
-    val angles = listOf(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f)
-    // A dark silhouette under them all, so the flower has an outer outline too.
-    for (a in angles) rotate(a, c) {
+
+    // Five blossom petals evenly spaced around the center (top petal at -90 deg).
+    val petalAngles = listOf(-90f, -18f, 54f, 126f, 198f)
+    val inner = s * 0.05f
+    val petalLen = s * 0.40f
+    val petalW = s * 0.29f
+
+    // Outer dark silhouette behind all five petals.
+    for (a in petalAngles) rotate(a, c) {
         drawOval(ink, Offset(c.x + inner - out, c.y - petalW / 2f - out), Size(petalLen + 2 * out, petalW + 2 * out))
     }
-    // Canvas angles: 0 right, 90 down. The upper half red, the lower white; the two side petals split by the band.
-    // Diagonals first, then the straight ones over them, as the pixel logo layers them.
-    for (a in listOf(45f, 135f, 225f, 315f, 90f, 270f)) {
-        if (a > 180f) petal(a, red, redLow) else petal(a, white, whiteLow)
+
+    // Petal fills: upper petals crimson/coral, lower petals golden-amber.
+    val petalColors = listOf(
+        crimson to coral,    // top (-90)
+        coral to amber,      // upper-right (-18)
+        gold to amber,       // lower-right (54)
+        goldLight to amber,  // lower-left (126)
+        crimson to coral,    // upper-left (198)
+    )
+    petalAngles.forEachIndexed { idx, a ->
+        val (topCol, botCol) = petalColors[idx]
+        rotate(a, c) {
+            val rect = Rect(c.x + inner, c.y - petalW / 2f, c.x + inner + petalLen, c.y + petalW / 2f)
+            drawOval(Brush.linearGradient(listOf(topCol, botCol), start = rect.topLeft, end = rect.bottomRight), rect.topLeft, rect.size)
+            drawOval(ink, rect.topLeft, rect.size, style = androidx.compose.ui.graphics.drawscope.Stroke(out * 0.85f))
+            // Subtle inner petal crease line.
+            drawLine(ink, Offset(c.x + inner + petalLen * 0.35f, c.y), Offset(c.x + inner + petalLen * 0.65f, c.y), strokeWidth = out * 0.45f)
+        }
     }
-    for (a in listOf(0f, 180f)) {
-        clipRect(bottom = c.y) { petal(a, red, redLow) }
-        clipRect(top = c.y) { petal(a, white, whiteLow) }
+
+    // Center Poké Ball medallion: dark outer ring, crimson top half, warm white bottom half, dark band, gold button ring.
+    val ballR = s * 0.21f
+    drawCircle(ink, ballR + out * 0.9f, c)
+    clipRect(bottom = c.y) {
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFFF6858), crimson), Offset(c.x - ballR * 0.25f, c.y - ballR * 0.35f), ballR * 1.3f), ballR, c)
     }
-    // The band across the middle.
-    drawRect(ink, Offset(c.x - s * 0.47f, c.y - s * 0.022f), Size(s * 0.94f, s * 0.044f))
-    // The centre: a yellow ring, a white button.
-    drawCircle(ink, s * 0.2f, c)
-    drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF0A0), Color(0xFFF2C21C)), c, s * 0.18f), s * 0.17f, c)
-    drawCircle(ink, s * 0.095f, c)
-    drawCircle(white, s * 0.065f, c)
+    clipRect(top = c.y) {
+        drawCircle(Brush.linearGradient(listOf(white, whiteLow), start = Offset(c.x, c.y), end = Offset(c.x, c.y + ballR)), ballR, c)
+    }
+    // Horizontal divider band across the Poké Ball.
+    drawRect(ink, Offset(c.x - ballR, c.y - s * 0.022f), Size(ballR * 2f, s * 0.044f))
+    // Golden center button ring + warm white inner dot.
+    drawCircle(ink, s * 0.105f, c)
+    drawCircle(Brush.radialGradient(listOf(goldLight, amber), c, s * 0.085f), s * 0.078f, c)
+    drawCircle(ink, s * 0.052f, c)
+    drawCircle(white, s * 0.036f, c)
 }

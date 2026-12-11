@@ -6,5 +6,5 @@ package com.pokedaisy.app.companion
  * website's (website/src/lib/links.js) and README's.
  */
 object Discord {
-    const val URL = "https://discord.gg/vcmyKZZV5q"
+    const val URL = "https://discord.gg/A7yHJXAQbS"
 }

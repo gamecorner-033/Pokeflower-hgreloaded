@@ -564,7 +564,7 @@ class EmulatorEngine(
 
     private val dsHold get() = dsField.hold
     private val dsHeld get() = dsField.dsHeld
-    private val dsHeldFast get() = dsField.dsHeldFast
+    private val dsHeldFast get() = dsField.dsHeldFast && MgbaCore.pkNdsCore() != DsCore.CORE_DSPERATE
 
     /** [dsHold]'s, for the UI (the window's frozen picture, its shade and dots). Set on the emu thread. */
     val dsHolding get() = dsField.dsHolding
@@ -1831,8 +1831,8 @@ class EmulatorEngine(
             // only as SPED-UP (which STEADY falls back to only for a song or ROM it can't
             // render). Slow-mo stays muted.
             val spedUp = speed > 1f && clip == null && !PlaybackPolicy.muteFastAudio(speed, mode) && !awaitingClip && !dsMusicOn
-            // A flat-out hold with no copy to play (BananaDS, a copy that failed): silent, as before.
-            wantPaused = rewinding || battleInput.holdFrame || holdMusic && !dsMusicOk ||
+            // A flat-out hold with no copy playing yet (or BananaDS / a copy that failed): pause instead of starving the track.
+            wantPaused = rewinding || battleInput.holdFrame || holdMusic && !dsMusicOn ||
                 !((speed == 1f && clip == null) || spedUp || dsMusicOn)
         }
 

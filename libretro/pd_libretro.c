@@ -3729,7 +3729,7 @@ RETRO_API void retro_run(void) {
       }
       break;
     case PD_ACTION_OPEN_DISCORD:
-      open_link("https://discord.gg/vcmyKZZV5q");
+      open_link("https://discord.gg/A7yHJXAQbS");
       break;
     case PD_ACTION_OPEN_BUG_REPORT:
       open_link("https://pokedaisy.com/feedback/#bug");
