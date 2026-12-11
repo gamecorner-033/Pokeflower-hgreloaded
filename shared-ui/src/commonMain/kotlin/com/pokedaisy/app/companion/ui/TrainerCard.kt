@@ -625,7 +625,6 @@ fun TrainerCardEditor(
                         singleLine = true,
                         textStyle = TextStyle(
                             color = OptionColors.label,
-                            fontSize = small.fontSize,
                             fontFamily = pixelFontFamily,
                         ),
                         cursorBrush = SolidColor(OptionColors.value),
