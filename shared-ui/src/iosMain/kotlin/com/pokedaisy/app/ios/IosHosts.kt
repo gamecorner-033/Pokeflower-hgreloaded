@@ -57,6 +57,7 @@ object IosHosts {
         BestEffortStore.dir = filesDir
         IosBestEffortShare.flush(filesDir)
         SharedStartup.installLookAndPrefs(filesDir, iosPreferences, freshInstall)
+        com.pokedaisy.app.companion.OnlineHubClient.accountId = iosPreferences.pokeflowerAccountId
         val docs = com.pokedaisy.app.DocsCache.at(filesDir / "docs",
             NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: "dev")
         DocsSources.current = com.pokedaisy.app.CachedDocsSource(docs, SkiaPictures::decode)

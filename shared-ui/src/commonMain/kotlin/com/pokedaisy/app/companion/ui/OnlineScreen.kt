@@ -51,7 +51,10 @@ import com.pokedaisy.app.companion.ItemUse
 import com.pokedaisy.app.companion.OnlineBattleBridge
 import com.pokedaisy.app.companion.OnlineBattlePhase
 import com.pokedaisy.app.companion.OnlineHubClient
+import com.pokedaisy.app.companion.badgeDefsForGame
+import com.pokedaisy.app.companion.data.CrossGameMon
 import com.pokedaisy.app.companion.data.Gen4PcSlot
+import com.pokedaisy.app.companion.data.HubGameId
 import com.pokedaisy.app.companion.data.SnapshotView
 import com.pokedaisy.app.companion.data.hasData
 import com.pokedaisy.app.companion.data.isDsGame
@@ -161,7 +164,8 @@ fun OnlineScreen(
     val m = rememberGbaTextMetrics()
     val small = rememberGbaTextMetrics(1f)
     val scope = rememberCoroutineScope()
-    val playerId = remember(snapshot.trainerId, snapshot.trainerName) { OnlineHubClient.playerIdFor(snapshot) }
+    val playerId = remember(snapshot.game, snapshot.trainerId, snapshot.trainerName) { OnlineHubClient.playerIdFor(snapshot) }
+    val myGameId = remember(snapshot.game) { OnlineHubClient.gameIdFor(snapshot) }
     val trainerName = remember(snapshot.trainerName) { OnlineHubClient.trainerNameFor(snapshot) }
 
     var subTab by remember { mutableStateOf(OnlineSubTab.LOBBY) }
@@ -169,6 +173,7 @@ fun OnlineScreen(
     var health by remember { mutableStateOf<HubHealth?>(null) }
     var lobby by remember { mutableStateOf<HubLobbyState?>(null) }
     var boardSort by remember { mutableStateOf("badges") }
+    var boardGame by remember(myGameId) { mutableStateOf(myGameId) }
     var leaderboard by remember { mutableStateOf<List<HubPlayer>>(emptyList()) }
     var openProfile by remember { mutableStateOf<HubPlayerProfile?>(null) }
     var gtsListings by remember { mutableStateOf<List<HubGtsListing>>(emptyList()) }
@@ -215,7 +220,7 @@ fun OnlineScreen(
                                 activeRoom = OnlineHubClient.tradeState(r.code, playerId) ?: r
                             }
                         }
-                        OnlineSubTab.BOARD -> leaderboard = OnlineHubClient.fetchLeaderboard(boardSort)
+                        OnlineSubTab.BOARD -> leaderboard = OnlineHubClient.fetchLeaderboard(boardSort, boardGame)
                     }
                 }
             } catch (e: Exception) {
@@ -229,7 +234,7 @@ fun OnlineScreen(
     fun openPcPicker(purpose: PcPickPurpose) {
         val use = itemUse
         if (use == null || !use.canOnlinePc()) {
-            showNotice("PC Box sync requires HeartGold / SoulSilver / Reloaded running.")
+            showNotice("PC Box sync requires HeartGold Reloaded or Boundless Black 2 running.")
             return
         }
         if (snapshot.inBattle) {
@@ -257,7 +262,7 @@ fun OnlineScreen(
                         return@launch
                     }
                     val ok = withContext(Dispatchers.IO) {
-                        runCatching { OnlineHubClient.gtsDeposit(playerId, trainerName, chosen, pk4) }.getOrDefault(false)
+                        runCatching { OnlineHubClient.gtsDeposit(playerId, trainerName, chosen, pk4, sourceGame = myGameId) }.getOrDefault(false)
                     }
                     if (ok) {
                         showNotice("Deposited ${chosen.nickname.ifBlank { speciesName(chosen.species) }} to GTS! Save in-game to keep changes.")
@@ -274,17 +279,23 @@ fun OnlineScreen(
                         return@launch
                     }
                     val res = withContext(Dispatchers.IO) {
-                        runCatching { OnlineHubClient.wonderSubmit(playerId, trainerName, chosen, pk4) }.getOrNull()
+                        runCatching { OnlineHubClient.wonderSubmit(playerId, trainerName, chosen, pk4, sourceGame = myGameId) }.getOrNull()
                     }
                     if (res == null || !res.ok) {
                         use.placeOnlinePcSuspend(pk4, chosen.box, chosen.slot)
                         showNotice("Wonder Trade failed — Pokémon returned to Box ${chosen.box + 1}.")
                     } else if (res.matched && res.receivedPk4 != null) {
-                        val placed = use.placeOnlinePcSuspend(res.receivedPk4, chosen.box, chosen.slot)
-                        if (placed != null) {
-                            showNotice("Wonder Trade matched! Received ${speciesName(res.species)} Lv.${res.level} from ${res.fromName} in Box ${placed.first + 1}!")
+                        val (converted, decision) = CrossGameMon.convertForTarget(res.receivedPk4, res.sourceGame, myGameId)
+                        if (converted == null) {
+                            showNotice(decision.blockReason ?: "Could not convert received Pokémon for this game.")
                         } else {
-                            showNotice("Wonder Trade matched, but all PC Boxes are full!")
+                            val placed = use.placeOnlinePcSuspend(converted, chosen.box, chosen.slot)
+                            val crossTag = if (res.sourceGame != myGameId) " [${HubGameId.shortTag(res.sourceGame)}→${HubGameId.shortTag(myGameId)}]" else ""
+                            if (placed != null) {
+                                showNotice("Wonder Trade matched$crossTag! Received ${speciesName(res.species)} Lv.${res.level} from ${res.fromName} in Box ${placed.first + 1}!")
+                            } else {
+                                showNotice("Wonder Trade matched, but all PC Boxes are full!")
+                            }
                         }
                         refreshAll()
                     } else {
@@ -304,24 +315,30 @@ fun OnlineScreen(
                         return@launch
                     }
                     val res = withContext(Dispatchers.IO) {
-                        runCatching { OnlineHubClient.gtsTrade(listing.id, playerId, trainerName, chosen, pk4) }.getOrNull()
+                        runCatching { OnlineHubClient.gtsTrade(listing.id, playerId, trainerName, chosen, pk4, sourceGame = myGameId) }.getOrNull()
                     }
                     if (res == null || !res.ok || res.receivedPk4 == null) {
                         use.placeOnlinePcSuspend(pk4, chosen.box, chosen.slot)
                         showNotice(res?.error ?: "GTS trade failed — Pokémon returned to Box ${chosen.box + 1}.")
                     } else {
-                        val placed = use.placeOnlinePcSuspend(res.receivedPk4, chosen.box, chosen.slot)
-                        showNotice(
-                            if (placed != null) "Traded! Received ${speciesName(res.species)} from ${res.fromName} in Box ${placed.first + 1}! Save in-game."
-                            else "Trade succeeded, but PC Boxes are full!"
-                        )
+                        val (converted, decision) = CrossGameMon.convertForTarget(res.receivedPk4, res.sourceGame, myGameId)
+                        if (converted == null) {
+                            showNotice(decision.blockReason ?: "Could not convert received Pokémon for this game.")
+                        } else {
+                            val placed = use.placeOnlinePcSuspend(converted, chosen.box, chosen.slot)
+                            val crossTag = if (res.sourceGame != myGameId) " [${HubGameId.shortTag(res.sourceGame)}→${HubGameId.shortTag(myGameId)}]" else ""
+                            showNotice(
+                                if (placed != null) "Traded$crossTag! Received ${speciesName(res.species)} from ${res.fromName} in Box ${placed.first + 1}! Save in-game."
+                                else "Trade succeeded, but PC Boxes are full!"
+                            )
+                        }
                         refreshAll()
                     }
                 }
                 is PcPickPurpose.RoomOffer -> {
                     myRoomOfferSlot = chosen
                     val updated = withContext(Dispatchers.IO) {
-                        runCatching { OnlineHubClient.tradeOffer(purpose.code, playerId, chosen, chosen.pk4) }.getOrNull()
+                        runCatching { OnlineHubClient.tradeOffer(purpose.code, playerId, chosen, chosen.pk4, sourceGame = myGameId) }.getOrNull()
                     }
                     if (updated != null) {
                         activeRoom = updated
@@ -334,12 +351,12 @@ fun OnlineScreen(
         }
     }
 
-    LaunchedEffect(subTab, boardSort, gtsShinyOnly, myStatus) {
+    LaunchedEffect(subTab, boardSort, boardGame, gtsShinyOnly, myStatus) {
         refreshAll()
     }
 
     // Auto-refresh active sub-tab every 12 seconds while viewing ONLINE
-    LaunchedEffect(subTab, activeRoom?.code) {
+    LaunchedEffect(subTab, activeRoom?.code, boardGame) {
         while (true) {
             delay(12_000)
             withContext(Dispatchers.IO) {
@@ -347,7 +364,7 @@ fun OnlineScreen(
                     health = OnlineHubClient.health()
                     when (subTab) {
                         OnlineSubTab.LOBBY -> lobby = OnlineHubClient.fetchLobby(playerId)
-                        OnlineSubTab.BOARD -> leaderboard = OnlineHubClient.fetchLeaderboard(boardSort)
+                        OnlineSubTab.BOARD -> leaderboard = OnlineHubClient.fetchLeaderboard(boardSort, boardGame)
                         OnlineSubTab.GTS -> {
                             gtsListings = OnlineHubClient.fetchGts(shinyOnly = gtsShinyOnly)
                             inboxItems = OnlineHubClient.fetchInbox(playerId)
@@ -366,16 +383,23 @@ fun OnlineScreen(
         val room = activeRoom ?: return@LaunchedEffect
         val use = itemUse ?: return@LaunchedEffect
         if (room.status == "COMPLETED" && room.code !in swappedRoomCodes && !room.receivedPk4B64.isNullOrBlank()) {
-            val received = OnlineHubClient.decodePk4(room.receivedPk4B64) ?: return@LaunchedEffect
+            val receivedRaw = OnlineHubClient.decodePk4(room.receivedPk4B64) ?: return@LaunchedEffect
+            val srcGame = room.receivedSourceGame ?: HubGameId.HGRELOADED
+            val (converted, decision) = CrossGameMon.convertForTarget(receivedRaw, srcGame, myGameId)
             val offered = myRoomOfferSlot
             swappedRoomCodes = swappedRoomCodes + room.code
+            if (converted == null) {
+                showNotice(decision.blockReason ?: "Could not convert trade partner's Pokémon.")
+                return@LaunchedEffect
+            }
             if (offered != null) {
                 use.takeOnlinePcSuspend(offered.box, offered.slot, offered.personality)
             }
-            val placed = use.placeOnlinePcSuspend(received, offered?.box ?: -1, offered?.slot ?: -1)
+            val placed = use.placeOnlinePcSuspend(converted, offered?.box ?: -1, offered?.slot ?: -1)
             myRoomOfferSlot = null
+            val crossTag = if (srcGame != myGameId) " [${HubGameId.shortTag(srcGame)}→${HubGameId.shortTag(myGameId)}]" else ""
             showNotice(
-                if (placed != null) "Link Trade complete! Received Pokémon placed in Box ${placed.first + 1}. Save in-game!"
+                if (placed != null) "Link Trade$crossTag complete! Received Pokémon placed in Box ${placed.first + 1}. Save in-game!"
                 else "Link Trade complete, but PC Boxes are full!"
             )
         }
@@ -624,11 +648,12 @@ fun OnlineScreen(
                 onCancelListing = { l ->
                     itemUse?.let { use ->
                         scope.launch {
-                            val pk4 = withContext(Dispatchers.IO) {
+                            val claimed = withContext(Dispatchers.IO) {
                                 runCatching { OnlineHubClient.gtsCancel(l.id, playerId) }.getOrNull()
                             }
-                            if (pk4 != null) {
-                                val placed = use.placeOnlinePcSuspend(pk4)
+                            if (claimed != null) {
+                                val (converted, _) = CrossGameMon.convertForTarget(claimed.pk4, claimed.sourceGame, myGameId)
+                                val placed = converted?.let { use.placeOnlinePcSuspend(it) }
                                 showNotice(
                                     if (placed != null) "Cancelled listing — Pokémon returned to Box ${placed.first + 1}! Save in-game."
                                     else "Cancelled listing, but PC Boxes are full!"
@@ -643,15 +668,21 @@ fun OnlineScreen(
                 onClaimInbox = { item ->
                     itemUse?.let { use ->
                         scope.launch {
-                            val pk4 = withContext(Dispatchers.IO) {
+                            val claimed = withContext(Dispatchers.IO) {
                                 runCatching { OnlineHubClient.claimInbox(item.id, playerId) }.getOrNull()
                             }
-                            if (pk4 != null) {
-                                val placed = use.placeOnlinePcSuspend(pk4)
-                                showNotice(
-                                    if (placed != null) "Claimed ${speciesName(item.species)} into Box ${placed.first + 1}, Slot ${placed.second + 1}! Save in-game."
-                                    else "Claimed, but all PC Boxes are full!"
-                                )
+                            if (claimed != null) {
+                                val (converted, decision) = CrossGameMon.convertForTarget(claimed.pk4, claimed.sourceGame, myGameId)
+                                if (converted == null) {
+                                    showNotice(decision.blockReason ?: "Could not convert inbox Pokémon.")
+                                } else {
+                                    val placed = use.placeOnlinePcSuspend(converted)
+                                    val crossTag = if (claimed.sourceGame != myGameId) " [${HubGameId.shortTag(claimed.sourceGame)}→${HubGameId.shortTag(myGameId)}]" else ""
+                                    showNotice(
+                                        if (placed != null) "Claimed$crossTag ${speciesName(item.species)} into Box ${placed.first + 1}, Slot ${placed.second + 1}! Save in-game."
+                                        else "Claimed, but all PC Boxes are full!"
+                                    )
+                                }
                                 refreshAll()
                             } else {
                                 showNotice("Could not claim inbox item.")
@@ -725,9 +756,11 @@ fun OnlineScreen(
             OnlineSubTab.BOARD -> LeaderboardPane(
                 entries = leaderboard,
                 sort = boardSort,
+                gameFilter = boardGame,
                 myPlayerId = playerId,
                 loading = loading,
                 onSort = { boardSort = it },
+                onGameFilter = { boardGame = it },
                 onOpenProfile = { pid ->
                     scope.launch {
                         openProfile = withContext(Dispatchers.IO) {
@@ -896,7 +929,7 @@ private fun LobbyPane(
                             Box(Modifier.size(u * 4).clip(CircleShape).background(Color(0xFF38C858)))
                             Spacer(Modifier.width(u * 3))
                             Column(Modifier.weight(1f)) {
-                                GbaText("${p.trainerName} · ${p.badgeCount}/16", OptionColors.label, OptionColors.labelShadow, small)
+                                GbaText("${p.trainerName} [${HubGameId.shortTag(p.gameId)}] · ${p.badgeCount}/16", OptionColors.label, OptionColors.labelShadow, small)
                                 val sub = buildString {
                                     if (p.currentLocation.isNotBlank()) append(p.currentLocation)
                                     if (p.battleWins + p.battleLosses > 0) {
@@ -1042,7 +1075,7 @@ private fun GtsPane(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    GbaText("$sp$star  Lv.${item.level}", OptionColors.label, OptionColors.labelShadow, small)
+                                    GbaText("$sp$star  Lv.${item.level}  [${HubGameId.shortTag(item.sourceGame)}]", OptionColors.label, OptionColors.labelShadow, small)
                                     GbaText("${item.source} from ${item.fromName}", OptionColors.muted, OptionColors.mutedShadow, small)
                                 }
                                 if (canPc) {
@@ -1087,7 +1120,7 @@ private fun GtsPane(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    GbaText("$sp$star  Lv.${l.level} · ${l.sellerName}", OptionColors.label, OptionColors.labelShadow, small)
+                                    GbaText("$sp$star  Lv.${l.level} [${HubGameId.shortTag(l.sourceGame)}] · ${l.sellerName}", OptionColors.label, OptionColors.labelShadow, small)
                                     GbaText("Wants: $want", OptionColors.muted, OptionColors.mutedShadow, small)
                                     if (l.note.isNotBlank()) {
                                         GbaText("\"${l.note}\"", OptionColors.muted, OptionColors.mutedShadow, small, maxLines = 1)
@@ -1204,9 +1237,11 @@ private fun TradeRoomPane(
 private fun LeaderboardPane(
     entries: List<HubPlayer>,
     sort: String,
+    gameFilter: String,
     myPlayerId: String,
     loading: Boolean,
     onSort: (String) -> Unit,
+    onGameFilter: (String) -> Unit,
     onOpenProfile: (String) -> Unit,
     m: GbaTextMetrics,
     small: GbaTextMetrics,
@@ -1215,6 +1250,22 @@ private fun LeaderboardPane(
     val u = m.u
     OptionListWindow(m, modifier) {
         Column(Modifier.fillMaxSize().padding(u * 4)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
+                listOf(
+                    HubGameId.HGRELOADED to "HG RELOADED",
+                    HubGameId.BOUNDLESS_BLACK2 to "BOUNDLESS B2",
+                    "all" to "ALL",
+                ).forEach { (gKey, gLabel) ->
+                    OptionButton(
+                        label = gLabel,
+                        m = small,
+                        emphasis = gameFilter == gKey,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onGameFilter(gKey) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(u * 2))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
                 LEADERBOARD_SORTS.forEach { (key, label) ->
                     OptionButton(
@@ -1228,7 +1279,7 @@ private fun LeaderboardPane(
             }
             Spacer(Modifier.height(u * 2))
             GbaText(
-                if (loading) "LOADING LEADERBOARD..." else "TAP A TRAINER TO VIEW BADGES & GYM TEAMS",
+                if (loading) "LOADING LEADERBOARD..." else "TAP A TRAINER TO VIEW BADGES, GYM TEAMS & LINKED TRAINERS",
                 OptionColors.muted,
                 OptionColors.mutedShadow,
                 small,
@@ -1257,8 +1308,9 @@ private fun LeaderboardPane(
                                 Spacer(Modifier.width(u * 2))
                             }
                             Column(Modifier.weight(1f)) {
+                                val gTag = if (gameFilter == "all") " [${HubGameId.shortTag(e.gameId)}]" else ""
                                 GbaText(
-                                    "${e.trainerName}${if (isMe) " (YOU)" else ""}",
+                                    "${e.trainerName}$gTag${if (isMe) " (YOU)" else ""}",
                                     OptionColors.label,
                                     OptionColors.labelShadow,
                                     small,
@@ -1299,20 +1351,41 @@ private fun TrainerProfileView(
     modifier: Modifier = Modifier,
 ) {
     val u = m.u
-    val p = profile.player
-    val clearByBadge = remember(profile.gymClears) { profile.gymClears.associateBy { it.badgeIndex } }
+    val trainers = remember(profile) {
+        profile.linkedTrainers.ifEmpty { listOf(profile) }
+    }
+    var selectedIdx by remember(profile) { mutableStateOf(0) }
+    val active = trainers.getOrElse(selectedIdx) { profile }
+    val p = active.player
+    val badgeDefs = remember(p.gameId) { badgeDefsForGame(p.gameId) }
+    val clearByBadge = remember(active.gymClears) { active.gymClears.associateBy { it.badgeIndex } }
 
     Column(modifier.fillMaxSize()) {
         OptionTitleWindow(
-            title = p.trainerName.uppercase(),
+            title = "${p.trainerName.uppercase()} [${HubGameId.shortTag(p.gameId)}]",
             m = m,
-            trailing = "${p.badgeCount}/16 BADGES",
+            trailing = "${p.badgeCount}/${badgeDefs.size} BADGES",
         )
         Spacer(Modifier.height(u * 3))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 3)) {
             OptionButton("BACK", small, onClick = onBack)
             if (onChallenge != null) {
                 OptionButton("CHALLENGE TO BATTLE", small, emphasis = true, onClick = onChallenge)
+            }
+        }
+        if (trainers.size > 1) {
+            Spacer(Modifier.height(u * 3))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
+                trainers.forEachIndexed { idx, t ->
+                    val tp = t.player
+                    OptionButton(
+                        label = "${HubGameId.shortTag(tp.gameId)}: ${tp.trainerName}",
+                        m = small,
+                        emphasis = idx == selectedIdx,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedIdx = idx },
+                    )
+                }
             }
         }
         Spacer(Modifier.height(u * 3))
@@ -1350,9 +1423,9 @@ private fun TrainerProfileView(
                     TeamSummaryRow(p.party, small, u)
                 }
 
-                // 16 Badges Grid (Johto + Kanto)
-                GbaText("BADGE CASE (${p.badgeCount}/16)", OptionColors.value, OptionColors.valueShadow, small)
-                HGSS_BADGE_DEFS.chunked(4).forEach { rowBadges ->
+                // Badges Grid (Johto + Kanto for HgReloaded, Unova + Johto for Boundless Black 2)
+                GbaText("BADGE CASE (${p.badgeCount}/${badgeDefs.size}) · ${HubGameId.label(p.gameId)}", OptionColors.value, OptionColors.valueShadow, small)
+                badgeDefs.chunked(4).forEach { rowBadges ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
                         rowBadges.forEach { b ->
                             val earned = ((p.badgesMask shr b.index) and 1) == 1
@@ -1379,7 +1452,7 @@ private fun TrainerProfileView(
 
                 // Teams Used to Win Gyms
                 GbaText("TEAMS USED TO WIN GYMS", OptionColors.value, OptionColors.valueShadow, small)
-                if (profile.gymClears.isEmpty()) {
+                if (active.gymClears.isEmpty()) {
                     GbaText(
                         "Gym clear teams are automatically recorded as badges are earned while playing in PokeFlower!",
                         OptionColors.muted,
@@ -1388,7 +1461,7 @@ private fun TrainerProfileView(
                         maxLines = 3,
                     )
                 } else {
-                    HGSS_BADGE_DEFS.forEach { b ->
+                    badgeDefs.forEach { b ->
                         val clear = clearByBadge[b.index] ?: return@forEach
                         Column(
                             Modifier

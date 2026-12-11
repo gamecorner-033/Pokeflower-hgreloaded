@@ -64,6 +64,20 @@ class Prefs(
     /** When the ROM at [path] was last started (the library's LAST PLAYED order); 0 = never, or before this was kept. */
     fun romLastPlayed(path: String): Long = p.getLong("played_$path", 0L)
 
+    /** Persistent PokeFlower Hub account ID linking multiple trainers (e.g. HgReloaded + Boundless Black 2) under one profile. */
+    val pokeflowerAccountId: String
+        get() {
+            val existing = p.getString("pokeflower_account_id", null)
+            if (!existing.isNullOrBlank()) return existing
+            val rnd = kotlin.random.Random.Default
+            val hex = buildString(16) {
+                repeat(16) { append("0123456789abcdef"[rnd.nextInt(16)]) }
+            }
+            val created = "pf_$hex"
+            p.edit().putString("pokeflower_account_id", created).apply()
+            return created
+        }
+
     /** The library's order: a [LibrarySort] id (NAME, LAST PLAYED, DATE ADDED). */
     var librarySort: Int
         get() = p.getInt("library_sort", 0)   // LibrarySort.NAME

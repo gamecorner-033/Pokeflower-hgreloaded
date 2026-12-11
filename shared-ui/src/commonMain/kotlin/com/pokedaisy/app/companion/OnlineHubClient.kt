@@ -1,6 +1,8 @@
 package com.pokedaisy.app.companion
 
+import com.pokedaisy.app.companion.data.GameKind
 import com.pokedaisy.app.companion.data.Gen4PcSlot
+import com.pokedaisy.app.companion.data.HubGameId
 import com.pokedaisy.app.companion.data.MonView
 import com.pokedaisy.app.companion.data.SnapshotView
 import com.pokedaisy.app.companion.data.speciesName
@@ -53,6 +55,28 @@ val HGSS_BADGE_DEFS = listOf(
     HubBadgeDef(15, "Earth", "Blue", "Kanto"),
 )
 
+val BB2_BADGE_DEFS = listOf(
+    HubBadgeDef(0, "Basic", "Cheren", "Unova"),
+    HubBadgeDef(1, "Toxic", "Roxie", "Unova"),
+    HubBadgeDef(2, "Insect", "Burgh", "Unova"),
+    HubBadgeDef(3, "Bolt", "Elesa", "Unova"),
+    HubBadgeDef(4, "Quake", "Clay", "Unova"),
+    HubBadgeDef(5, "Jet", "Skyla", "Unova"),
+    HubBadgeDef(6, "Legend", "Drayden", "Unova"),
+    HubBadgeDef(7, "Wave", "Marlon", "Unova"),
+    HubBadgeDef(8, "Zephyr", "Falkner", "Johto"),
+    HubBadgeDef(9, "Hive", "Bugsy", "Johto"),
+    HubBadgeDef(10, "Plain", "Whitney", "Johto"),
+    HubBadgeDef(11, "Fog", "Morty", "Johto"),
+    HubBadgeDef(12, "Storm", "Chuck", "Johto"),
+    HubBadgeDef(13, "Mineral", "Jasmine", "Johto"),
+    HubBadgeDef(14, "Glacier", "Pryce", "Johto"),
+    HubBadgeDef(15, "Rising", "Clair", "Johto"),
+)
+
+fun badgeDefsForGame(gameId: String): List<HubBadgeDef> =
+    if (gameId == HubGameId.BOUNDLESS_BLACK2) BB2_BADGE_DEFS else HGSS_BADGE_DEFS
+
 data class HubMonSummary(
     val species: Int,
     val name: String,
@@ -63,6 +87,8 @@ data class HubMonSummary(
 
 data class HubPlayer(
     val playerId: String,
+    val gameId: String = HubGameId.HGRELOADED,
+    val accountId: String = "",
     val trainerName: String,
     val trainerId: Int,
     val badgesMask: Int,
@@ -99,6 +125,7 @@ data class HubGymClear(
 data class HubPlayerProfile(
     val player: HubPlayer,
     val gymClears: List<HubGymClear>,
+    val linkedTrainers: List<HubPlayerProfile> = emptyList(),
 )
 
 data class HubChatMessage(
@@ -133,6 +160,7 @@ data class HubGtsListing(
     val id: Int,
     val sellerId: String,
     val sellerName: String,
+    val sourceGame: String = HubGameId.HGRELOADED,
     val species: Int,
     val form: Int,
     val level: Int,
@@ -150,6 +178,7 @@ data class HubGtsListing(
 data class HubInboxItem(
     val id: Int,
     val source: String,
+    val sourceGame: String = HubGameId.HGRELOADED,
     val fromName: String,
     val species: Int,
     val level: Int,
@@ -169,12 +198,14 @@ data class HubTradeRoom(
     val hostConfirmed: Boolean,
     val guestConfirmed: Boolean,
     val receivedPk4B64: String? = null,
+    val receivedSourceGame: String? = null,
 )
 
 data class HubWonderResult(
     val ok: Boolean,
     val matched: Boolean,
     val receivedPk4: ByteArray? = null,
+    val sourceGame: String = HubGameId.HGRELOADED,
     val species: Int = 0,
     val level: Int = 1,
     val fromName: String = "",
@@ -183,9 +214,15 @@ data class HubWonderResult(
 data class HubGtsTradeResult(
     val ok: Boolean,
     val receivedPk4: ByteArray? = null,
+    val sourceGame: String = HubGameId.HGRELOADED,
     val species: Int = 0,
     val fromName: String = "",
     val error: String? = null,
+)
+
+data class HubClaimResult(
+    val pk4: ByteArray,
+    val sourceGame: String = HubGameId.HGRELOADED,
 )
 
 data class HubHealth(
@@ -234,6 +271,8 @@ data class HubHeartbeatResult(
  */
 object OnlineHubClient {
     var baseUrl: String = DEFAULT_ONLINE_HUB_URL
+    /** Persistent PokeFlower account ID linking multiple trainers (HgReloaded + Boundless Black 2) under one profile. */
+    var accountId: String = ""
 
     private val client by lazy {
         HttpClient {
@@ -245,14 +284,21 @@ object OnlineHubClient {
         }
     }
 
-    /** Stable trainer identifier derived from live save Trainer ID + Name. */
+    /** Hub game identifier for the running ROM (`hgreloaded` or `boundless_black2`). */
+    fun gameIdFor(snapshot: SnapshotView): String = when (snapshot.game) {
+        GameKind.BLACK2, GameKind.WHITE2, GameKind.BLACK, GameKind.WHITE -> HubGameId.BOUNDLESS_BLACK2
+        else -> HubGameId.HGRELOADED
+    }
+
+    /** Stable trainer identifier derived from game + live save Trainer ID + Name. */
     fun playerIdFor(snapshot: SnapshotView): String {
         val tid = snapshot.trainerId
         val rawName = (snapshot.trainerName ?: "Trainer")
             .lowercase()
             .filter { it.isLetterOrDigit() }
             .ifEmpty { "trainer" }
-        return "hgrl_${tid}_$rawName"
+        val prefix = if (gameIdFor(snapshot) == HubGameId.BOUNDLESS_BLACK2) "bb2" else "hgrl"
+        return "${prefix}_${tid}_$rawName"
     }
 
     fun trainerNameFor(snapshot: SnapshotView): String =
@@ -292,6 +338,8 @@ object OnlineHubClient {
 
     private fun parsePlayer(o: JsonObject): HubPlayer = HubPlayer(
         playerId = o.str("player_id"),
+        gameId = o.str("game_id", HubGameId.HGRELOADED),
+        accountId = o.str("account_id"),
         trainerName = o.str("trainer_name", "Trainer"),
         trainerId = o.int("trainer_id"),
         badgesMask = o.int("badges_mask"),
@@ -346,8 +394,11 @@ object OnlineHubClient {
     ): HubHeartbeatResult {
         val party = partySummaries(snapshot.party)
         val shinies = snapshot.party.count { it.shiny }
+        val gameId = gameIdFor(snapshot)
         val payload = buildJsonObject {
             put("player_id", playerIdFor(snapshot))
+            put("game_id", gameId)
+            if (accountId.isNotBlank()) put("account_id", accountId)
             put("trainer_name", trainerNameFor(snapshot))
             put("trainer_id", snapshot.trainerId)
             put("gender", snapshot.playerGender.coerceAtLeast(0))
@@ -443,14 +494,13 @@ object OnlineHubClient {
         return res.bool("ok")
     }
 
-    suspend fun fetchLeaderboard(sort: String = "badges"): List<HubPlayer> {
-        val o = getJson("/api/v1/leaderboard?sort=$sort&limit=50")
+    suspend fun fetchLeaderboard(sort: String = "badges", game: String = ""): List<HubPlayer> {
+        val gq = if (game.isNotBlank() && game != "all") "&game=$game" else ""
+        val o = getJson("/api/v1/leaderboard?sort=$sort&limit=50$gq")
         return (o["entries"] as? JsonArray)?.mapNotNull { runCatching { parsePlayer(it.jsonObject) }.getOrNull() }.orEmpty()
     }
 
-    suspend fun fetchPlayerProfile(playerId: String): HubPlayerProfile? {
-        val o = getJson("/api/v1/player/$playerId")
-        if (!o.bool("ok")) return null
+    private fun parseSingleProfile(o: JsonObject): HubPlayerProfile {
         val player = parsePlayer(o["player"]!!.jsonObject)
         val clears = (o["gym_clears"] as? JsonArray)?.mapNotNull { el ->
             runCatching {
@@ -469,6 +519,16 @@ object OnlineHubClient {
         return HubPlayerProfile(player = player, gymClears = clears)
     }
 
+    suspend fun fetchPlayerProfile(playerId: String): HubPlayerProfile? {
+        val o = getJson("/api/v1/player/$playerId")
+        if (!o.bool("ok")) return null
+        val primary = parseSingleProfile(o)
+        val linked = (o["linked_trainers"] as? JsonArray)?.mapNotNull { el ->
+            runCatching { parseSingleProfile(el.jsonObject) }.getOrNull()
+        }.orEmpty().ifEmpty { listOf(primary) }
+        return primary.copy(linkedTrainers = linked)
+    }
+
     suspend fun fetchGts(shinyOnly: Boolean = false): List<HubGtsListing> {
         val q = if (shinyOnly) "?shiny=1" else ""
         val o = getJson("/api/v1/gts$q")
@@ -479,6 +539,7 @@ object OnlineHubClient {
                     id = r.int("id"),
                     sellerId = r.str("seller_id"),
                     sellerName = r.str("seller_name"),
+                    sourceGame = r.str("source_game", HubGameId.HGRELOADED),
                     species = r.int("species"),
                     form = r.int("form"),
                     level = r.int("level", 1),
@@ -504,6 +565,7 @@ object OnlineHubClient {
                 HubInboxItem(
                     id = r.int("id"),
                     source = r.str("source", "GTS"),
+                    sourceGame = r.str("source_game", HubGameId.HGRELOADED),
                     fromName = r.str("from_name"),
                     species = r.int("species"),
                     level = r.int("level", 1),
@@ -676,10 +738,12 @@ object OnlineHubClient {
         pk4: ByteArray,
         wantSpecies: Int = 0,
         note: String = "",
+        sourceGame: String = HubGameId.HGRELOADED,
     ): Boolean {
         val res = postJson("/api/v1/gts/deposit", buildJsonObject {
             put("player_id", playerId)
             put("trainer_name", trainerName)
+            put("source_game", sourceGame)
             put("species", mon.species)
             put("form", mon.form)
             put("level", mon.level)
@@ -701,11 +765,13 @@ object OnlineHubClient {
         trainerName: String,
         mon: Gen4PcSlot,
         pk4: ByteArray,
+        sourceGame: String = HubGameId.HGRELOADED,
     ): HubGtsTradeResult {
         val res = postJson("/api/v1/gts/trade", buildJsonObject {
             put("listing_id", listingId)
             put("player_id", playerId)
             put("trainer_name", trainerName)
+            put("source_game", sourceGame)
             put("species", mon.species)
             put("form", mon.form)
             put("level", mon.level)
@@ -716,26 +782,29 @@ object OnlineHubClient {
         return HubGtsTradeResult(
             ok = res.bool("ok"),
             receivedPk4 = decodePk4(res.str("received_pk4_b64")),
+            sourceGame = res.str("source_game", HubGameId.HGRELOADED),
             species = res.int("species"),
             fromName = res.str("from_name"),
             error = res.str("error").ifEmpty { null },
         )
     }
 
-    suspend fun gtsCancel(listingId: Int, playerId: String): ByteArray? {
+    suspend fun gtsCancel(listingId: Int, playerId: String): HubClaimResult? {
         val res = postJson("/api/v1/gts/cancel", buildJsonObject {
             put("listing_id", listingId)
             put("player_id", playerId)
         })
-        return if (res.bool("ok")) decodePk4(res.str("returned_pk4_b64")) else null
+        val raw = if (res.bool("ok")) decodePk4(res.str("returned_pk4_b64")) else null
+        return raw?.let { HubClaimResult(it, res.str("source_game", HubGameId.HGRELOADED)) }
     }
 
-    suspend fun claimInbox(inboxId: Int, playerId: String): ByteArray? {
+    suspend fun claimInbox(inboxId: Int, playerId: String): HubClaimResult? {
         val res = postJson("/api/v1/gts/claim", buildJsonObject {
             put("inbox_id", inboxId)
             put("player_id", playerId)
         })
-        return if (res.bool("ok")) decodePk4(res.str("pk4_b64")) else null
+        val raw = if (res.bool("ok")) decodePk4(res.str("pk4_b64")) else null
+        return raw?.let { HubClaimResult(it, res.str("source_game", HubGameId.HGRELOADED)) }
     }
 
     suspend fun wonderSubmit(
@@ -743,10 +812,12 @@ object OnlineHubClient {
         trainerName: String,
         mon: Gen4PcSlot,
         pk4: ByteArray,
+        sourceGame: String = HubGameId.HGRELOADED,
     ): HubWonderResult {
         val res = postJson("/api/v1/wonder/submit", buildJsonObject {
             put("player_id", playerId)
             put("trainer_name", trainerName)
+            put("source_game", sourceGame)
             put("species", mon.species)
             put("form", mon.form)
             put("level", mon.level)
@@ -758,15 +829,23 @@ object OnlineHubClient {
             ok = res.bool("ok"),
             matched = res.bool("matched"),
             receivedPk4 = decodePk4(res.str("received_pk4_b64")),
+            sourceGame = res.str("source_game", HubGameId.HGRELOADED),
             species = res.int("species"),
             level = res.int("level", 1),
             fromName = res.str("from_name"),
         )
     }
 
-    suspend fun tradeOffer(code: String, playerId: String, mon: Gen4PcSlot, pk4: ByteArray): HubTradeRoom? {
+    suspend fun tradeOffer(
+        code: String,
+        playerId: String,
+        mon: Gen4PcSlot,
+        pk4: ByteArray,
+        sourceGame: String = HubGameId.HGRELOADED,
+    ): HubTradeRoom? {
         val res = postJson("/api/v1/trade/${code.trim().uppercase()}/offer", buildJsonObject {
             put("player_id", playerId)
+            put("source_game", sourceGame)
             put("pk4_b64", encodePk4(pk4))
             put("offer", buildJsonObject {
                 put("species", mon.species)
@@ -800,6 +879,7 @@ object OnlineHubClient {
             hostConfirmed = r.bool("host_confirmed"),
             guestConfirmed = r.bool("guest_confirmed"),
             receivedPk4B64 = r.str("received_pk4_b64").ifEmpty { null },
+            receivedSourceGame = r.str("received_source_game").ifEmpty { null },
         )
     }
 }
