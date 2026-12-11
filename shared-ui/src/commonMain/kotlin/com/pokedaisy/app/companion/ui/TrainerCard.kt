@@ -630,7 +630,7 @@ fun TrainerCardEditor(
                         singleLine = true,
                         textStyle = TextStyle(
                             color = OptionColors.label,
-                            fontFamily = pixelFontFamily,
+                            fontFamily = pixelFontFamily(),
                         ),
                         cursorBrush = SolidColor(OptionColors.value),
                         modifier = Modifier.fillMaxWidth(),
