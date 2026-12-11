@@ -176,6 +176,8 @@ fun OnlineScreen(
     var boardGame by remember(myGameId) { mutableStateOf(myGameId) }
     var leaderboard by remember { mutableStateOf<List<HubPlayer>>(emptyList()) }
     var openProfile by remember { mutableStateOf<HubPlayerProfile?>(null) }
+    var editingCardPlayer by remember { mutableStateOf<HubPlayer?>(null) }
+    var savingCard by remember { mutableStateOf(false) }
     var gtsListings by remember { mutableStateOf<List<HubGtsListing>>(emptyList()) }
     var gtsShinyOnly by remember { mutableStateOf(false) }
     var inboxItems by remember { mutableStateOf<List<HubInboxItem>>(emptyList()) }
@@ -405,9 +407,11 @@ fun OnlineScreen(
         }
     }
 
-    // Back closes PC picker or open trainer profile before leaving the tab
-    CompanionBackHandler(enabled = pcPickPurpose != null || openProfile != null) {
-        if (pcPickPurpose != null) pcPickPurpose = null else openProfile = null
+    // Back closes card editor, PC picker, or open trainer profile before leaving the tab
+    CompanionBackHandler(enabled = editingCardPlayer != null || pcPickPurpose != null || openProfile != null) {
+        if (editingCardPlayer != null) editingCardPlayer = null
+        else if (pcPickPurpose != null) pcPickPurpose = null
+        else openProfile = null
     }
 
     // Controller B / BACK steps out of PC picker, Trainer profile, and GTS inbox before leaving the tab.
@@ -454,12 +458,45 @@ fun OnlineScreen(
         return
     }
 
+    if (editingCardPlayer != null) {
+        val target = editingCardPlayer!!
+        TrainerCardEditor(
+            player = target,
+            saving = savingCard,
+            m = m,
+            small = small,
+            onCancel = { editingCardPlayer = null },
+            onSave = { newCard ->
+                scope.launch {
+                    savingCard = true
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { OnlineHubClient.updateTrainerCard(target.playerId, newCard) }.getOrNull()
+                    }
+                    savingCard = false
+                    if (saved != null) {
+                        editingCardPlayer = null
+                        openProfile = withContext(Dispatchers.IO) {
+                            runCatching { OnlineHubClient.fetchPlayerProfile(target.playerId) }.getOrNull()
+                        } ?: openProfile
+                        showNotice("Trainer Card saved to PokeFlower Hub!")
+                    } else {
+                        showNotice("Could not save Trainer Card — check connection.")
+                    }
+                }
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
     if (openProfile != null) {
         TrainerProfileView(
             profile = openProfile!!,
+            myPlayerId = playerId,
             m = m,
             small = small,
             onBack = { openProfile = null },
+            onEditCard = { p -> editingCardPlayer = p },
             onChallenge = if (openProfile!!.player.playerId != playerId) {
                 {
                     val target = openProfile!!.player
@@ -488,7 +525,7 @@ fun OnlineScreen(
         // Sub-navigation bar matching PokeFlower's OPTION buttons
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(m.u * 3),
+            horizontalArrangement = Arrangement.spacedBy(m.u * 2),
         ) {
             OnlineSubTab.entries.forEach { tab ->
                 val label = if (tab == OnlineSubTab.GTS && inboxItems.isNotEmpty()) "${tab.label} (${inboxItems.size})" else tab.label
@@ -500,6 +537,21 @@ fun OnlineScreen(
                     onClick = { subTab = tab; showInbox = false },
                 )
             }
+            OptionButton(
+                label = "CARD",
+                m = small,
+                emphasis = false,
+                onClick = {
+                    scope.launch {
+                        val prof = withContext(Dispatchers.IO) {
+                            if (snapshot.hasData) runCatching { OnlineHubClient.heartbeat(snapshot, status = myStatus) }
+                            runCatching { OnlineHubClient.fetchPlayerProfile(playerId) }.getOrNull()
+                        }
+                        if (prof != null) openProfile = prof
+                        else showNotice("Syncing trainer profile — try again in a moment.")
+                    }
+                },
+            )
         }
 
         if (notice != null) {
@@ -1344,9 +1396,11 @@ private fun LeaderboardPane(
 @Composable
 private fun TrainerProfileView(
     profile: HubPlayerProfile,
+    myPlayerId: String,
     m: GbaTextMetrics,
     small: GbaTextMetrics,
     onBack: () -> Unit,
+    onEditCard: (HubPlayer) -> Unit,
     onChallenge: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -1357,6 +1411,7 @@ private fun TrainerProfileView(
     var selectedIdx by remember(profile) { mutableStateOf(0) }
     val active = trainers.getOrElse(selectedIdx) { profile }
     val p = active.player
+    val isMyAccount = p.playerId == myPlayerId || (p.accountId.isNotBlank() && p.accountId == OnlineHubClient.accountId)
     val badgeDefs = remember(p.gameId) { badgeDefsForGame(p.gameId) }
     val clearByBadge = remember(active.gymClears) { active.gymClears.associateBy { it.badgeIndex } }
 
@@ -1369,7 +1424,9 @@ private fun TrainerProfileView(
         Spacer(Modifier.height(u * 3))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 3)) {
             OptionButton("BACK", small, onClick = onBack)
-            if (onChallenge != null) {
+            if (isMyAccount) {
+                OptionButton("EDIT CARD", small, emphasis = true, onClick = { onEditCard(p) })
+            } else if (onChallenge != null) {
                 OptionButton("CHALLENGE TO BATTLE", small, emphasis = true, onClick = onChallenge)
             }
         }
@@ -1395,59 +1452,14 @@ private fun TrainerProfileView(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(u * 5),
+                    .padding(u * 4),
                 verticalArrangement = Arrangement.spacedBy(u * 4),
             ) {
-                // Trainer Stats Summary
-                val hours = p.playMinutes / 60
-                val mins = p.playMinutes % 60
-                GbaText(
-                    "RECORD: ${p.battleWins}W - ${p.battleLosses}L  (STREAK ${p.winStreak} · BEST ${p.bestStreak})",
-                    OptionColors.value,
-                    OptionColors.valueShadow,
-                    small,
-                )
-                GbaText(
-                    "POKÉDEX: ${p.pokedexCaught} CAUGHT · TRADES: ${p.tradesCompleted} · TIME: ${hours}h ${mins}m",
-                    OptionColors.label,
-                    OptionColors.labelShadow,
-                    small,
-                )
+                // Visual PokeCharms-style Trainer Card
+                PokeCharmsTrainerCard(player = p, m = m, small = small)
+
                 if (p.currentLocation.isNotBlank()) {
-                    GbaText("LOCATION: ${p.currentLocation}", OptionColors.muted, OptionColors.mutedShadow, small)
-                }
-
-                // Current Party
-                if (p.party.isNotEmpty()) {
-                    GbaText("CURRENT PARTY", OptionColors.value, OptionColors.valueShadow, small)
-                    TeamSummaryRow(p.party, small, u)
-                }
-
-                // Badges Grid (Johto + Kanto for HgReloaded, Unova + Johto for Boundless Black 2)
-                GbaText("BADGE CASE (${p.badgeCount}/${badgeDefs.size}) · ${HubGameId.label(p.gameId)}", OptionColors.value, OptionColors.valueShadow, small)
-                badgeDefs.chunked(4).forEach { rowBadges ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
-                        rowBadges.forEach { b ->
-                            val earned = ((p.badgesMask shr b.index) and 1) == 1
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(u * 2))
-                                    .background(if (earned) OptionColors.rowSelected else OptionColors.imageWell)
-                                    .border(1.dp, if (earned) OptionColors.value else OptionColors.divider, RoundedCornerShape(u * 2))
-                                    .padding(vertical = u * 2, horizontal = u * 2),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                GbaText(
-                                    if (earned) "★ ${b.name}" else b.name,
-                                    if (earned) OptionColors.value else OptionColors.muted,
-                                    if (earned) OptionColors.valueShadow else OptionColors.mutedShadow,
-                                    small,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
+                    GbaText("CURRENT LOCATION: ${p.currentLocation}", OptionColors.muted, OptionColors.mutedShadow, small)
                 }
 
                 // Teams Used to Win Gyms

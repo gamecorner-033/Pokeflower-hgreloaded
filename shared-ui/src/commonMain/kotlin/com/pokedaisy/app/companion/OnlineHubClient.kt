@@ -85,6 +85,19 @@ data class HubMonSummary(
     val moves: List<String> = emptyList(),
 )
 
+data class HubTrainerCard(
+    val template: String = "CLASSIC_HGSS",
+    val theme: String = "HEARTGOLD",
+    val avatar: String = "POKEFLOWER",
+    /** "AUTO" reflects the in-game player sprite selector when available; "PRESET" forces [avatar]. */
+    val avatarSource: String = "AUTO",
+    /** Optional in-game player sprite ID (for future HgReloaded / Boundless Black 2 sprite selectors; -1 = unset). */
+    val playerSpriteId: Int = -1,
+    val trainerClass: String = "Ace Trainer",
+    val favoriteType: String = "FIRE",
+    val motto: String = "",
+)
+
 data class HubPlayer(
     val playerId: String,
     val gameId: String = HubGameId.HGRELOADED,
@@ -110,6 +123,7 @@ data class HubPlayer(
     val rank: Int = 0,
     val gender: Int = 0,
     val party: List<HubMonSummary> = emptyList(),
+    val card: HubTrainerCard = HubTrainerCard(),
 )
 
 data class HubGymClear(
@@ -336,32 +350,52 @@ object OnlineHubClient {
         moves = (o["moves"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
     )
 
-    private fun parsePlayer(o: JsonObject): HubPlayer = HubPlayer(
-        playerId = o.str("player_id"),
-        gameId = o.str("game_id", HubGameId.HGRELOADED),
-        accountId = o.str("account_id"),
-        trainerName = o.str("trainer_name", "Trainer"),
-        trainerId = o.int("trainer_id"),
-        badgesMask = o.int("badges_mask"),
-        badgeCount = o.int("badge_count"),
-        pokedexCaught = o.int("pokedex_caught"),
-        pokedexSeen = o.int("pokedex_seen"),
-        playMinutes = o.int("play_minutes"),
-        currentLocation = o.str("current_location"),
-        status = o.str("status", "ONLINE"),
-        online = o.bool("online", true),
-        battleWins = o.int("battle_wins"),
-        battleLosses = o.int("battle_losses"),
-        winStreak = o.int("win_streak"),
-        bestStreak = o.int("best_streak"),
-        tradesCompleted = o.int("trades_completed"),
-        shiniesCaught = o.int("shinies_caught"),
-        gymClearsRecorded = o.int("gym_clears_recorded"),
-        friendCode = o.str("friend_code"),
-        rank = o.int("rank"),
-        gender = o.int("gender"),
-        party = (o["party"] as? JsonArray)?.mapNotNull { runCatching { parseMon(it.jsonObject) }.getOrNull() }.orEmpty(),
-    )
+    private fun parseCard(o: JsonObject?, gameId: String): HubTrainerCard {
+        val defTheme = if (gameId == HubGameId.BOUNDLESS_BLACK2) "BOUNDLESS" else "HEARTGOLD"
+        val defTemplate = if (gameId == HubGameId.BOUNDLESS_BLACK2) "MODERN_BW2" else "CLASSIC_HGSS"
+        if (o == null || o.isEmpty()) return HubTrainerCard(template = defTemplate, theme = defTheme)
+        return HubTrainerCard(
+            template = o.str("template", defTemplate),
+            theme = o.str("theme", defTheme),
+            avatar = o.str("avatar", "POKEFLOWER"),
+            avatarSource = o.str("avatar_source", "AUTO"),
+            playerSpriteId = o.int("player_sprite_id", -1),
+            trainerClass = o.str("trainer_class", "Ace Trainer"),
+            favoriteType = o.str("favorite_type", "FIRE"),
+            motto = o.str("motto", ""),
+        )
+    }
+
+    private fun parsePlayer(o: JsonObject): HubPlayer {
+        val gId = o.str("game_id", HubGameId.HGRELOADED)
+        return HubPlayer(
+            playerId = o.str("player_id"),
+            gameId = gId,
+            accountId = o.str("account_id"),
+            trainerName = o.str("trainer_name", "Trainer"),
+            trainerId = o.int("trainer_id"),
+            badgesMask = o.int("badges_mask"),
+            badgeCount = o.int("badge_count"),
+            pokedexCaught = o.int("pokedex_caught"),
+            pokedexSeen = o.int("pokedex_seen"),
+            playMinutes = o.int("play_minutes"),
+            currentLocation = o.str("current_location"),
+            status = o.str("status", "ONLINE"),
+            online = o.bool("online", true),
+            battleWins = o.int("battle_wins"),
+            battleLosses = o.int("battle_losses"),
+            winStreak = o.int("win_streak"),
+            bestStreak = o.int("best_streak"),
+            tradesCompleted = o.int("trades_completed"),
+            shiniesCaught = o.int("shinies_caught"),
+            gymClearsRecorded = o.int("gym_clears_recorded"),
+            friendCode = o.str("friend_code"),
+            rank = o.int("rank"),
+            gender = o.int("gender"),
+            party = (o["party"] as? JsonArray)?.mapNotNull { runCatching { parseMon(it.jsonObject) }.getOrNull() }.orEmpty(),
+            card = parseCard(o["card"] as? JsonObject, gId),
+        )
+    }
 
     private suspend fun getJson(path: String): JsonObject {
         val raw: String = client.get(baseUrl.trimEnd('/') + path).body()
@@ -527,6 +561,24 @@ object OnlineHubClient {
             runCatching { parseSingleProfile(el.jsonObject) }.getOrNull()
         }.orEmpty().ifEmpty { listOf(primary) }
         return primary.copy(linkedTrainers = linked)
+    }
+
+    suspend fun updateTrainerCard(playerId: String, card: HubTrainerCard): HubTrainerCard? {
+        val res = postJson("/api/v1/player/card", buildJsonObject {
+            put("player_id", playerId)
+            put("card", buildJsonObject {
+                put("template", card.template)
+                put("theme", card.theme)
+                put("avatar", card.avatar)
+                put("avatar_source", card.avatarSource)
+                put("player_sprite_id", card.playerSpriteId)
+                put("trainer_class", card.trainerClass)
+                put("favorite_type", card.favoriteType)
+                put("motto", card.motto)
+            })
+        })
+        if (!res.bool("ok")) return null
+        return parseCard(res["card"] as? JsonObject, HubGameId.HGRELOADED)
     }
 
     suspend fun fetchGts(shinyOnly: Boolean = false): List<HubGtsListing> {
