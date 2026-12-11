@@ -2,6 +2,8 @@ package com.pokedaisy.app.companion.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,9 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import com.pokedaisy.app.companion.ui.theme.gbaFocusRing
 import com.pokedaisy.app.companion.HGSS_BADGE_DEFS
 import com.pokedaisy.app.companion.HubBattleChallenge
 import com.pokedaisy.app.companion.HubChatMessage
@@ -1034,26 +1037,13 @@ private fun LobbyPane(
             Spacer(Modifier.height(u * 2))
             // Custom text input
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(u * 2))
-                        .background(OptionColors.imageWell)
-                        .border(1.dp, OptionColors.frameDark, RoundedCornerShape(u * 2))
-                        .padding(horizontal = u * 4, vertical = u * 3),
-                ) {
-                    if (chatInput.isEmpty()) {
-                        GbaText("Type message...", OptionColors.muted, OptionColors.mutedShadow, small)
-                    }
-                    BasicTextField(
-                        value = chatInput,
-                        onValueChange = { onChatInputChange(it.take(120)) },
-                        singleLine = true,
-                        textStyle = TextStyle(color = OptionColors.label),
-                        cursorBrush = SolidColor(OptionColors.value),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                OptionTextField(
+                    value = chatInput,
+                    onValueChange = { onChatInputChange(it.take(120)) },
+                    m = small,
+                    placeholder = "Type message...",
+                    modifier = Modifier.weight(1f),
+                )
                 Spacer(Modifier.width(u * 2))
                 OptionButton("SEND", small, emphasis = true, onClick = { onSendChat(chatInput) })
             }
@@ -1228,26 +1218,14 @@ private fun TradeRoomPane(
                 Spacer(Modifier.height(u * 2))
                 GbaText("OR JOIN WITH CODE:", OptionColors.muted, OptionColors.mutedShadow, small)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(u * 2))
-                            .background(OptionColors.imageWell)
-                            .border(1.dp, OptionColors.frameDark, RoundedCornerShape(u * 2))
-                            .padding(horizontal = u * 4, vertical = u * 3),
-                    ) {
-                        if (codeInput.isEmpty()) {
-                            GbaText("4-LETTER CODE", OptionColors.muted, OptionColors.mutedShadow, small)
-                        }
-                        BasicTextField(
-                            value = codeInput,
-                            onValueChange = onCodeInputChange,
-                            singleLine = true,
-                            textStyle = TextStyle(color = OptionColors.label),
-                            cursorBrush = SolidColor(OptionColors.value),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    OptionTextField(
+                        value = codeInput,
+                        onValueChange = onCodeInputChange,
+                        m = small,
+                        placeholder = "4-LETTER CODE",
+                        code = true,
+                        modifier = Modifier.weight(1f),
+                    )
                     Spacer(Modifier.width(u * 3))
                     OptionButton("JOIN", small, emphasis = codeInput.length == 4, onClick = onJoin)
                 }
@@ -1454,15 +1432,44 @@ private fun TrainerProfileView(
         Spacer(Modifier.height(u * 3))
 
         OptionListWindow(m, Modifier.fillMaxWidth().weight(1f)) {
+            val profileScroll = rememberScrollState()
+            val profileScope = rememberCoroutineScope()
+            val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val cardFocused by cardInteraction.collectIsFocusedAsState()
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(profileScroll)
                     .padding(u * 4),
                 verticalArrangement = Arrangement.spacedBy(u * 4),
             ) {
-                // Visual PokeCharms-style Trainer Card
-                PokeCharmsTrainerCard(player = p, m = m, small = small)
+                // Visual PokeCharms-style Trainer Card (focusable so D-pad UP/DOWN scrolls the profile)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .gbaFocusRing(cardFocused, RoundedCornerShape(u * 6))
+                        .onPreviewKeyEvent { e ->
+                            if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (e.key) {
+                                androidx.compose.ui.input.key.Key.DirectionDown -> {
+                                    if (profileScroll.canScrollForward) {
+                                        profileScope.launch { profileScroll.animateScrollTo((profileScroll.value + 160).coerceAtMost(profileScroll.maxValue)) }
+                                        true
+                                    } else false
+                                }
+                                androidx.compose.ui.input.key.Key.DirectionUp -> {
+                                    if (profileScroll.canScrollBackward) {
+                                        profileScope.launch { profileScroll.animateScrollTo((profileScroll.value - 160).coerceAtLeast(0)) }
+                                        true
+                                    } else false
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable(interactionSource = cardInteraction),
+                ) {
+                    PokeCharmsTrainerCard(player = p, m = m, small = small)
+                }
 
                 if (p.currentLocation.isNotBlank()) {
                     GbaText("CURRENT LOCATION: ${p.currentLocation}", OptionColors.muted, OptionColors.mutedShadow, small)

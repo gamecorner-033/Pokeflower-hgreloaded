@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -35,16 +37,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pokedaisy.app.companion.HubPlayer
 import com.pokedaisy.app.companion.HubTrainerCard
 import com.pokedaisy.app.companion.badgeDefsForGame
 import com.pokedaisy.app.companion.data.HubGameId
-import com.pokedaisy.app.companion.ui.theme.pixelFontFamily
+import com.pokedaisy.app.companion.ui.theme.gbaFocusRing
 
 /**
  * PokeCharms-inspired visual Trainer Card & Live Card Editor for the PokeFlower Online Hub.
@@ -538,13 +538,16 @@ fun TrainerCardEditor(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
                         rowThemes.forEach { t ->
                             val selected = draft.theme.equals(t.id, ignoreCase = true)
+                            val interaction = remember { MutableInteractionSource() }
+                            val focused by interaction.collectIsFocusedAsState()
                             Box(
                                 Modifier
                                     .weight(1f)
+                                    .gbaFocusRing(focused, RoundedCornerShape(u * 2))
                                     .clip(RoundedCornerShape(u * 2))
                                     .background(Brush.verticalGradient(listOf(t.bgTop, t.bgBottom)))
                                     .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else t.border, RoundedCornerShape(u * 2))
-                                    .soundClickable { draft = draft.copy(theme = t.id) }
+                                    .soundClickable(interactionSource = interaction, indication = null) { draft = draft.copy(theme = t.id) }
                                     .padding(vertical = u * 2.5f),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -598,13 +601,16 @@ fun TrainerCardEditor(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 2)) {
                         rowTypes.forEach { (tName, tCol) ->
                             val selected = draft.favoriteType.equals(tName, ignoreCase = true)
+                            val interaction = remember { MutableInteractionSource() }
+                            val focused by interaction.collectIsFocusedAsState()
                             Box(
                                 Modifier
                                     .weight(1f)
+                                    .gbaFocusRing(focused, RoundedCornerShape(u * 2))
                                     .clip(RoundedCornerShape(u * 2))
                                     .background(if (selected) tCol else tCol.copy(alpha = 0.35f))
                                     .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else tCol, RoundedCornerShape(u * 2))
-                                    .soundClickable { draft = draft.copy(favoriteType = tName) }
+                                    .soundClickable(interactionSource = interaction, indication = null) { draft = draft.copy(favoriteType = tName) }
                                     .padding(vertical = u * 2),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -614,34 +620,15 @@ fun TrainerCardEditor(
                     }
                 }
 
-                // Custom Motto
+                // Custom Motto (uses OptionTextField for clean Android IME + D-pad focus handoff)
                 GbaText("TRAINER MOTTO (MAX 48 CHARS)", OptionColors.value, OptionColors.valueShadow, small)
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(u * 2))
-                        .background(OptionColors.imageWell)
-                        .border(1.dp, OptionColors.divider, RoundedCornerShape(u * 2))
-                        .padding(horizontal = u * 3, vertical = u * 3),
-                ) {
-                    BasicTextField(
-                        value = draft.motto,
-                        onValueChange = { draft = draft.copy(motto = it.replace("\n", " ").take(48)) },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = OptionColors.label,
-                            fontFamily = pixelFontFamily(),
-                        ),
-                        cursorBrush = SolidColor(OptionColors.value),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            if (draft.motto.isEmpty()) {
-                                GbaText("Type your trainer motto...", OptionColors.muted, OptionColors.mutedShadow, small)
-                            }
-                            inner()
-                        },
-                    )
-                }
+                OptionTextField(
+                    value = draft.motto,
+                    onValueChange = { draft = draft.copy(motto = it.replace("\n", " ").take(48)) },
+                    m = small,
+                    placeholder = "Type your trainer motto...",
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
